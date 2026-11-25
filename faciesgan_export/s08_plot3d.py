@@ -423,8 +423,9 @@ select { padding:4px; font:inherit; }
       <select id="hzmode"><option value="lines">linhas nos planos inline / crossline</option><option value="surf">superfícies</option></select></div>
     <div class="row"><div class="lab"><span>Colorir por</span></div>
       <select id="hzcolor"><option value="fixed">cor fixa de cada horizonte</option><option value="prop">propriedade dos planos (fácies, VP, …) no horizonte</option></select></div>
-    <div class="row" id="hzoffrow" style="display:none"><div class="lab"><span>Amostrar abaixo do horizonte</span><span class="val" id="vhzoff">0 m</span></div>
-      <input type="range" id="hzoff" min="-60" max="60" step="5" value="0"></div>
+    <div class="row" id="hzoffrow"><div class="lab"><span>Deslocar horizontes (↑ sobe · ↓ desce)</span><span class="val" id="vhzoff">0 m</span></div>
+      <input type="range" id="hzoff" min="-300" max="300" step="5" value="0">
+      <div class="btns"><button id="hzup" title="sobe 5 m">▲ 5 m</button><button id="hz0">zerar</button><button id="hzdn" title="desce 5 m">▼ 5 m</button></div></div>
     <div id="hz"></div>
     <div class="row"><div class="lab"><span>Opacidade dos horizontes</span><span class="val" id="vhop"></span></div><input type="range" id="hop" min="10" max="100" step="5" value="70"></div>
   </details>
@@ -732,7 +733,7 @@ function drawHzSurface(h) {
       const v = h.q[i * NJ + j];
       const s = v && byProp ? hzSample(i, j, v) : 0;
       const show = v && (!byProp || s !== null);
-      z.push(show ? -v / 10 : null); cd.push(v ? v / 10 : null); sc.push(show ? s : null);
+      z.push(show ? -(v / 10 + hzOff) : null); cd.push(v ? v / 10 + hzOff : null); sc.push(show ? s : null);
     }
     Z.push(z); CD.push(cd); SC.push(sc);
   }
@@ -749,7 +750,7 @@ function hzLine(h, axis) {    // intersection of the horizon with the inline (ax
     const s = v && byProp ? hzSample(i, j, v) : 0;
     const show = v && (!byProp || s !== null);
     x.push(axis === 1 ? META.gx[pos[1]] : META.x[j]); y.push(axis === 0 ? META.gy[pos[0]] : META.y[i]);
-    z.push(show ? -v / 10 : null); c.push(show ? s : 0);
+    z.push(show ? -(v / 10 + hzOff) : null); c.push(show ? s : 0);
   }
   return { x, y, z, c };
 }
@@ -899,8 +900,16 @@ async function showWell(name) {
   $('wnone').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = false); setWells(); };
   $('nr').onchange = e => setNonres(e.target.value);
   $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); };
-  $('hzcolor').onchange = e => { hzColor = e.target.value; $('hzoffrow').style.display = hzColor === 'prop' ? 'block' : 'none'; refreshHz(); };
-  $('hzoff').oninput = () => { hzOff = +$('hzoff').value; $('vhzoff').textContent = (hzOff > 0 ? '+' : '') + hzOff + ' m'; refreshHz(); };
+  $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
+  const setShift = v => {         // slider value: positive = up; hzOff: positive = deeper
+    v = Math.max(-300, Math.min(300, v)); $('hzoff').value = v; hzOff = -v;
+    $('vhzoff').textContent = v === 0 ? '0 m' : (v > 0 ? `${v} m acima` : `${-v} m abaixo`);
+    refreshHz();
+  };
+  $('hzoff').oninput = () => setShift(+$('hzoff').value);
+  $('hzup').onclick = () => setShift(+$('hzoff').value + 5);
+  $('hzdn').onclick = () => setShift(+$('hzoff').value - 5);
+  $('hz0').onclick = () => setShift(0);
   $('ex').oninput = setAspect;
   const ws = $('wsel');
   Object.keys(WCOMP).forEach(n => ws.insertAdjacentHTML('beforeend', `<option value="${n}">${n}${WCOMP[n].acc === null ? '' : ' · acerto ' + WCOMP[n].acc.toFixed(2)}</option>`));
