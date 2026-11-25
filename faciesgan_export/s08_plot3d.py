@@ -336,11 +336,12 @@ def main():
     wcomp = well_compare(zg)
 
     # traces: 0-2 planes (filled in the browser), then one surface per horizon, then the wells
-    plane = dict(x=[[0]], y=[[0]], z=[[0]], surfacecolor=[[0]], showscale=False, hoverinfo="skip",
+    p0 = dict(x=[[float(xs[0])]], y=[[float(ys[0])]], z=[[-float(zg[0])]])   # placeholder inside the grid box
+    plane = dict(**p0, surfacecolor=[[0]], showscale=False, hoverinfo="skip",
                  lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0))
     traces = [go.Surface(name=n, **plane) for n in ("inline", "crossline", "profundidade")]
     for h in hmeta:
-        traces.append(go.Surface(x=[[0]], y=[[0]], z=[[0]], surfacecolor=[[0]], visible=False,   # grid built in the browser
+        traces.append(go.Surface(**p0, surfacecolor=[[0]], visible=False,   # grid built in the browser
                                  colorscale=[[0, h["color"]], [1, h["color"]]], showscale=False, opacity=0.7,
                                  name=h["name"], hovertemplate=h["name"] + "<br>TVDss %{customdata:.0f} m<extra></extra>",
                                  lighting=dict(ambient=0.8, diffuse=0.4, specular=0.05)))
@@ -360,7 +361,10 @@ def main():
     fig = go.Figure(traces)
     fig.update_layout(
         uirevision="keep", margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
-        scene=dict(xaxis_title="X UTM (km)", yaxis_title="Y UTM (km)", zaxis_title="Elevação (m)",
+        # fixed box = grid extent: the scene must not re-fit to whatever is visible (hidden wells, horizons)
+        scene=dict(xaxis=dict(title="X UTM (km)", range=[float(xs.min()), float(xs.max())], autorange=False),
+                   yaxis=dict(title="Y UTM (km)", range=[float(ys.min()), float(ys.max())], autorange=False),
+                   zaxis=dict(title="Elevação (m)", range=[-float(zg[-1]), -float(zg[0]) + 260.0], autorange=False),
                    aspectmode="manual", aspectratio=dict(**ar, z=2.0 * zrange / float(np.ptp(ys))),
                    camera=dict(eye=dict(x=a.zoom * 1.6, y=a.zoom * -1.6, z=a.zoom * 0.55),
                                center=dict(x=0, y=0, z=-0.07)), uirevision="keep"))
