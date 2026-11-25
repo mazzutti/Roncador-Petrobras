@@ -372,6 +372,7 @@ select { padding:4px; font:inherit; }
 #wells { max-height:260px; overflow-y:auto; columns:2; column-gap:10px; font-size:13px; }
 #wells label { margin:2px 0; break-inside:avoid; }
 .hz-sw { width:12px; height:12px; border-radius:2px; flex:none; }
+.pick { cursor:pointer; } .pick:hover { outline:2px solid var(--accent); outline-offset:1px; }
 @media (max-width:760px) { #app { flex-direction:column; height:auto; } #panel { width:100%; border-right:none; border-bottom:1px solid var(--line); } #plot { height:80vh; } }
 </style>
 <script>%%PLOTLY%%</script>
@@ -459,6 +460,72 @@ const ZE = META.z.map(v => -v);
 let prop = META.props[0], data = null, nrMode = 'none', showWater = true;
 const CAM0 = JSON.parse(JSON.stringify(FIG.layout.scene.camera));   // plotly mutates the layout camera
 const NR_WHITE = '#ffffff', NR_WELL_LIGHT = '#d9d9d9';
+const F4ORIG = (META.props.find(p => p.key === 'fac4') || { colors: [] }).colors.slice();   // colours baked in the well meshes
+let wellNR = null;            // user colour of the non-reservoir well cylinders (null = automatic)
+const STORE = 'roncador3d.colors';
+function saveColors() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({ props: Object.fromEntries(META.props.filter(p => p.colors).map(p => [p.key, p.colors])),
+      hz: Object.fromEntries(META.horizons.map(h => [h.name, h.color])), wellNR }));
+  } catch (e) { /* storage unavailable */ }
+}
+function loadColors() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE) || 'null');
+    if (!s) return;
+    META.props.forEach(p => { if (p.colors && s.props && s.props[p.key] && s.props[p.key].length === p.colors.length) p.colors = s.props[p.key]; });
+    META.horizons.forEach(h => { if (s.hz && s.hz[h.name]) h.color = s.hz[h.name]; });
+    if (s.wellNR) wellNR = s.wellNR;
+  } catch (e) { /* ignore */ }
+}
+const picker = Object.assign(document.createElement('input'), { type: 'color' });
+picker.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0';
+document.body.appendChild(picker);
+function pickColor(initial, cb) {
+  picker.value = /^#[0-9a-f]{6}$/i.test(initial) ? initial : '#888888';
+  picker.oninput = picker.onchange = () => cb(picker.value);
+  picker.click();
+}
+function wellNRColor() {
+  if (wellNR) return wellNR;
+  const f4 = META.props.find(p => p.key === 'fac4');
+  return nrMode === 'gray' ? (f4 ? f4.colors[0] : META.nonres_color) : NR_WELL_LIGHT;
+}
+function onPick(el) {
+  const kind = el.dataset.pick, k = +el.dataset.k;
+  if (kind === 'prop') {
+    pickColor(prop.colors[k], c => {
+      prop.colors[k] = c;
+      if (prop.nonres.includes(k) && nrMode !== 'gray') { nrMode = 'gray'; $('nr').value = 'gray'; }
+      drawLegend(); [0, 1, 2].forEach(drawPlane);
+      if (prop.key === 'fac4') { wellColors(); if ($('wsel').value) showWell($('wsel').value); }
+      saveColors();
+    });
+  } else if (kind === 'well') {
+    const f4 = META.props.find(p => p.key === 'fac4');
+    pickColor(k === 0 ? wellNRColor() : f4.colors[k], c => {
+      if (k === 0) wellNR = c; else f4.colors[k] = c;
+      wellColors();
+      if (prop.key === 'fac4') { drawLegend(); [0, 1, 2].forEach(drawPlane); }
+      if ($('wsel').value) showWell($('wsel').value);
+      saveColors();
+    });
+  } else if (kind === 'hz') {
+    const h = META.horizons[k];
+    pickColor(h.color, c => {
+      h.color = c; el.style.background = c;
+      Plotly.restyle(gd, { colorscale: [[[0, c], [1, c]]] }, [h.trace]);
+      if (h.lines) Plotly.restyle(gd, { 'line.color': c }, h.lines);
+      saveColors();
+    });
+  }
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('.pick');
+  if (!el) return;
+  e.preventDefault(); e.stopPropagation();          // do not toggle the horizon checkbox of the label
+  onPick(el);
+}, true);
 function isNonres(q) { return prop.kind !== 'num' && prop.nonres.includes(q); }
 function shownColors(p) {
   if (p.kind === 'num') return null;
@@ -538,22 +605,22 @@ function drawLegend() {
   const cols = shownColors(prop);
   prop.classes.forEach((c, k) => {
     const hidden = (nrMode === 'none' && prop.nonres.includes(k)) || (!showWater && k === prop.colors.length - 1);
-    el.insertAdjacentHTML('beforeend', `<span class="sw" style="background:${hidden ? 'transparent' : cols[k]};${hidden ? 'border-style:dashed' : ''}"></span><span>${c}${hidden ? ' (oculto)' : ''}</span>`);
+    el.insertAdjacentHTML('beforeend', `<span class="sw pick" data-pick="prop" data-k="${k}" title="clique para mudar a cor" style="background:${hidden ? 'transparent' : cols[k]};${hidden ? 'border-style:dashed' : ''}"></span><span>${c}${hidden ? ' (oculto)' : ''}</span>`);
   });
 }
 function wellColors() {       // non-reservoir cylinders of the wells: grey, or light grey when the planes hide it
-  const c = nrMode === 'gray' ? META.nonres_color : NR_WELL_LIGHT;
+  const c = wellNRColor(), f4 = META.props.find(p => p.key === 'fac4');
+  const cur = k => k === 0 ? c : (f4 ? f4.colors[k] : F4ORIG[k]);
   const idx = [], fcs = [];
   META.wells.forEach(w => w.traces.forEach(t => {
     const tr = FIG.data[t];
     if (tr.type !== 'mesh3d') return;
     if (!tr._fc0) tr._fc0 = tr.facecolor.slice();
-    idx.push(t); fcs.push(tr._fc0.map(x => x === META.nonres_color ? c : x));
+    idx.push(t); fcs.push(tr._fc0.map(x => { const q = F4ORIG.indexOf(x); return q >= 0 ? cur(q) : x; }));
   }));
   if (idx.length) Plotly.restyle(gd, { facecolor: fcs }, idx);
-  const f4 = META.props.find(p => p.key === 'fac4');
-  if (f4) $('wlegend').innerHTML = '<span></span><span class="note" style="margin:0">fácies FAC4 medidas nos poços:</span>' +
-    f4.classes.slice(0, 4).map((n, k) => `<span class="sw" style="background:${k === 0 ? c : f4.colors[k]}"></span><span>${n}</span>`).join('');
+  if (f4) $('wlegend').innerHTML = '<span></span><span class="note" style="margin:0">fácies FAC4 medidas nos poços (clique na cor para mudar):</span>' +
+    f4.classes.slice(0, 4).map((n, k) => `<span class="sw pick" data-pick="well" data-k="${k}" title="clique para mudar a cor" style="background:${cur(k)}"></span><span>${n}</span>`).join('');
 }
 function setNonres(mode) {
   nrMode = mode;
@@ -651,7 +718,7 @@ async function showWell(name) {
     line: { color: q ? '#111111' : '#f58231', dash: 'dash', width: 1.5 }, hoverinfo: 'name' }));
   traces.push({ type: 'scatter', mode: 'lines', x: d.sw, y: d.tz, line: { color: '#000', width: 12 }, hoverinfo: 'skip', showlegend: false });
   traces.push({ type: 'scatter', mode: 'markers', x: d.sw, y: d.tz, showlegend: false,
-    marker: { symbol: 'square', size: 8, color: d.f4.map(f => f >= 0 ? (f === 0 ? META.nonres_color : cols[f]) : '#d0d0d0') },
+    marker: { symbol: 'square', size: 8, color: d.f4.map(f => f >= 0 ? (f === 0 ? wellNRColor() : cols[f]) : '#d0d0d0') },
     hovertemplate: 'poço<br>TVDss %{y:.0f} m<extra></extra>' });
   Plotly.react('wsec', traces, { margin: { l: 55, r: 10, t: 10, b: 40 }, showlegend: true,
     legend: { x: 0.01, y: 0.01, bgcolor: 'rgba(255,255,255,0.8)', font: { size: 11 } },
@@ -660,7 +727,7 @@ async function showWell(name) {
   // tracks: FAC4 well | cube, then logs well (black) vs cube (red)
   const tr = d.tracks, nt = 2 + META.logs.length, gap = 0.012, wdt = (1 - gap * (nt - 1)) / nt, lay = {
     margin: { l: 50, r: 10, t: 28, b: 30 }, showlegend: false, yaxis: { autorange: 'reversed', title: 'TVDss (m)' } };
-  const T = [], col4 = f => f >= 0 ? (f === 0 ? META.nonres_color : cols[f]) : '#d0d0d0';
+  const T = [], col4 = f => f >= 0 ? (f === 0 ? wellNRColor() : cols[f]) : '#d0d0d0';
   const ann = [];
   ['f4w', 'f4c'].forEach((key, q) => {
     const xa = 'x' + (q ? q + 1 : '');
@@ -697,6 +764,7 @@ async function showWell(name) {
   }
 }
 (async function init() {
+  loadColors();
   $('note').textContent = META.note;
   const sel = $('prop');
   META.props.forEach(p => sel.insertAdjacentHTML('beforeend', `<option value="${p.key}">${p.label}</option>`));
@@ -709,8 +777,8 @@ async function showWell(name) {
   $('op').oninput = () => { const o = $('op').value / 100; $('vop').textContent = $('op').value + '%'; Plotly.restyle(gd, { opacity: o }, [0, 1, 2]); };
   $('vop').textContent = $('op').value + '%';
   const hz = $('hz');
-  META.horizons.forEach(h => {
-    hz.insertAdjacentHTML('beforeend', `<label><input type="checkbox" id="h_${h.name}"><span class="hz-sw" style="background:${h.color}"></span>${h.name}${h.framework ? ' <span class="note" style="margin:0">(arcabouço)</span>' : ''}</label>`);
+  META.horizons.forEach((h, n) => {
+    hz.insertAdjacentHTML('beforeend', `<label><input type="checkbox" id="h_${h.name}"><span class="hz-sw pick" data-pick="hz" data-k="${n}" title="clique para mudar a cor" style="background:${h.color}"></span>${h.name}${h.framework ? ' <span class="note" style="margin:0">(arcabouço)</span>' : ''}</label>`);
   });
   META.horizons.forEach(h => { $('h_' + h.name).onchange = e => toggleHz(h, e.target.checked); });
   $('hzmode').onchange = e => setHzMode(e.target.value);
@@ -738,6 +806,7 @@ async function showWell(name) {
     [0, 1].forEach(() => lt.push({ type: 'scatter3d', mode: 'lines', x: [], y: [], z: [], visible: false, showlegend: false,
       name: h.name, line: { color: h.color, width: 6 }, hovertemplate: h.name + '<br>elevação %{z:.0f} m<extra></extra>', connectgaps: false })); });
   if (lt.length) await Plotly.addTraces(gd, lt);
+  META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
   setAspect();
   wellColors();
   await setProp(META.props[0].key);
