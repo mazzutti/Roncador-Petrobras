@@ -479,9 +479,15 @@ function loadColors() {
   } catch (e) { /* ignore */ }
 }
 const picker = Object.assign(document.createElement('input'), { type: 'color' });
-picker.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0';
+picker.style.cssText = 'position:fixed;left:0;top:0;width:14px;height:14px;opacity:0;pointer-events:none;border:0;padding:0';
 document.body.appendChild(picker);
+let pickAt = null;            // swatch clicked: the native colour dialog opens next to the input, so move it there
 function pickColor(initial, cb) {
+  if (pickAt) {
+    const r = pickAt.getBoundingClientRect();
+    picker.style.left = Math.min(Math.max(r.left, 0), window.innerWidth - 20) + 'px';
+    picker.style.top = Math.min(Math.max(r.top, 0), window.innerHeight - 20) + 'px';
+  }
   picker.value = /^#[0-9a-f]{6}$/i.test(initial) ? initial : '#888888';
   picker.oninput = picker.onchange = () => cb(picker.value);
   picker.click();
@@ -524,6 +530,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('.pick');
   if (!el) return;
   e.preventDefault(); e.stopPropagation();          // do not toggle the horizon checkbox of the label
+  pickAt = el;
   onPick(el);
 }, true);
 function isNonres(q) { return prop.kind !== 'num' && prop.nonres.includes(q); }
