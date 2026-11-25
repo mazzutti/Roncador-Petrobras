@@ -5,10 +5,10 @@ Roncador, guiada pela sísmica AVA de 2005, pelos horizontes interpretados (LTra
 poços. Os cubos saem na grade do projeto Petrel `roncador_04-26-resampled_Tiago`, no formato do
 FaciesGAN-Pytorch (`data/`) e em SEG-Y para o Petrel.
 
-**Documentação do processo:** <https://mazzutti.github.io/Roncador-Petrobras-docs/>
-**Visualizador 3D interativo:** <https://mazzutti.github.io/Roncador-Petrobras-docs/facies_3d.html>
+**Documentação do processo:** <https://mazzutti.github.io/Roncador-Petrobras/>
+**Visualizador 3D interativo:** <https://mazzutti.github.io/Roncador-Petrobras/facies_3d.html>
 
-[![Seção do cubo FAC4 pelos poços (clique para abrir o visualizador 3D)](docs/figs/pocos_fac4_mosaico.png)](https://mazzutti.github.io/Roncador-Petrobras-docs/facies_3d.html)
+[![Seção do cubo FAC4 pelos poços (clique para abrir o visualizador 3D)](docs/figs/pocos_fac4_mosaico.png)](https://mazzutti.github.io/Roncador-Petrobras/facies_3d.html)
 
 O GitHub não executa páginas interativas dentro do README; a imagem acima leva ao visualizador no
 GitHub Pages. No visualizador dá para escolher a propriedade dos planos (FAC4, FAC7, VP, VS, ρ, φ, Sw,
