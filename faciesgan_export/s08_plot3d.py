@@ -98,31 +98,33 @@ def read_decimated(path, sl):
     return out
 
 
-def property_blobs(sl, water):
+def property_blobs(sl, water, slf=None, water_f=None):
     """Each output cube decimated -> uint8 codes (+ metadata). Facies: palette index; continuous:
     0..254 linear between the 0.5 / 99.5 percentiles, 255 = water / undefined."""
     meta, blobs = [], {}
     for key, label, kind, cs in PROPS:
+        cat = kind.startswith("cat")
+        s_, wm = (slf, water_f) if (cat and slf is not None) else (sl, water)
         f = C.OUT / "cubes" / f"{key}.npy"
         if not f.exists():
             print("  skip", key)
             continue
-        a = read_decimated(f, sl)
+        a = read_decimated(f, s_)
         if kind == "cat4":
             q = np.clip(a, 0, 3).astype(np.uint8)
-            q[water] = 4
+            q[wm] = 4
             m = dict(classes=[F4[k][0] for k in range(5)], colors=[F4[k][1] for k in range(5)], nonres=[0])
         elif kind == "cat7":
             q = np.full(a.shape, len(F7_CODES), np.uint8)
             for n, c in enumerate(F7_CODES):
                 q[a == c] = n
-            q[water] = len(F7_CODES)
+            q[wm] = len(F7_CODES)
             m = dict(classes=[F7_DISPLAY[c][0] for c in F7_CODES] + [F4[4][0]],
                      colors=[F7_DISPLAY[c][1] for c in F7_CODES] + [WATER_COL],
                      nonres=[F7_CODES.index(12), F7_CODES.index(13)])
         else:
             a = a.astype(np.float32)
-            bad = water | ~np.isfinite(a)
+            bad = wm | ~np.isfinite(a)
             lo, hi = (float(v) for v in np.percentile(a[~bad], [0.5, 99.5]))
             if key == "seismic":
                 lo, hi = -max(abs(lo), abs(hi)), max(abs(lo), abs(hi))
@@ -133,7 +135,7 @@ def property_blobs(sl, water):
         d = q.copy()
         d[..., 1:] = (q[..., 1:].astype(np.int16) - q[..., :-1]) % 256
         blobs[key] = pack(d)
-        meta.append(dict(key=key, label=label, kind=kind, **m))
+        meta.append(dict(key=key, label=label, kind=kind, d=[s.step for s in s_], n=list(q.shape), **m))
         print(f"  {key}: {len(blobs[key]) / 1e6:.1f} MB", flush=True)
     return meta, blobs
 
@@ -271,6 +273,9 @@ def main():
     ap.add_argument("--di", type=int, default=2, help="inline decimation")
     ap.add_argument("--dj", type=int, default=4, help="crossline decimation")
     ap.add_argument("--dk", type=int, default=4, help="depth decimation (samples of 5 m)")
+    ap.add_argument("--fdi", type=int, default=2, help="inline decimation of the facies cubes (FAC4, FAC7)")
+    ap.add_argument("--fdj", type=int, default=2, help="crossline decimation of the facies cubes")
+    ap.add_argument("--fdk", type=int, default=1, help="depth decimation of the facies cubes")
     a = ap.parse_args()
 
     geom = json.loads((C.OUT / "geometry.json").read_text())
@@ -284,7 +289,10 @@ def main():
     water = read_decimated(C.OUT / "cubes" / "vs.npy", sl) <= 0.0
     print("decimated cube", water.shape, flush=True)
 
-    pmeta, pblobs = property_blobs(sl, water)
+    slf = (slice(None, None, a.fdi), slice(None, None, a.fdj), slice(None, None, a.fdk))
+    water_f = read_decimated(C.OUT / "cubes" / "vs.npy", slf) <= 0.0
+    print("facies cubes", water_f.shape, flush=True)
+    pmeta, pblobs = property_blobs(sl, water, slf, water_f)
     hmeta, hblobs = horizon_blobs(il_d, xl_d, il, xl)
     wtr, wmeta = well_traces(zg, a.well_radius / 1000.0)
     wcomp = well_compare(zg)
@@ -323,7 +331,11 @@ def main():
                 nonres_color=F4[0][1], interval=list(C.RESERVOIR_INTERVAL),
                 logs=[dict(key=k, label=l) for k, _, l in LOGS],
                 wells=wmeta, aspect=dict(**ar, zunit=zrange / float(np.ptp(ys))),
-                note=f"Cubo amostrado a cada {a.di} inlines, {a.dj} crosslines e {a.dk * zax['step']:.0f} m. "
+                d0=[a.di, a.dj, a.dk], gx=xs.round(5).tolist(), gy=ys.round(5).tolist(), gz=zg.tolist(),
+                gil=il.tolist(), gxl=xl.tolist(),
+                petrel=[C.PETREL_IL0, C.PETREL_IL_REF, C.PETREL_XL0, C.PETREL_XL_REF],
+                note=f"Fácies a cada {a.fdi} inlines, {a.fdj} crosslines e {a.fdk * zax['step']:.0f} m; demais "
+                     f"propriedades a cada {a.di} inlines, {a.dj} crosslines e {a.dk * zax['step']:.0f} m. "
                      f"Inline/crossline na numeração interna (Petrel entre parênteses).")
     html = (TEMPLATE.replace("%%TITLE%%", a.title)
             .replace("%%PLOTLY%%", get_plotlyjs())
@@ -458,7 +470,8 @@ async function propData(key) {
   if (!cache['p' + key]) {
     busy(true);
     const d = await inflate(PBLOBS[key]);          // vertical differences mod 256 -> codes
-    for (let c = 0; c < d.length; c += NK) for (let k = 1; k < NK; k++) d[c + k] = (d[c + k] + d[c + k - 1]) & 255;
+    const nk = META.props.find(p => p.key === key).n[2];
+    for (let c = 0; c < d.length; c += nk) for (let k = 1; k < nk; k++) d[c + k] = (d[c + k] + d[c + k - 1]) & 255;
     cache['p' + key] = d;
     busy(false);
   }
@@ -468,8 +481,15 @@ async function hzData(name) {
   if (!cache['h' + name]) { const u8 = await inflate(HBLOBS[name]); cache['h' + name] = new Uint16Array(u8.buffer); }
   return cache['h' + name];
 }
-const NI = META.ni, NJ = META.nj, NK = META.nk;
-const ZE = META.z.map(v => -v);
+const NI = META.ni, NJ = META.nj, NK = META.nk;          // coarse grid of the horizons
+const GI = META.gy.length, GJ = META.gx.length, GK = META.gz.length;   // full model grid
+const D0 = META.d0;
+const DZ = META.gz[1] - META.gz[0];
+const petrelIL = il => META.petrel[0] + (META.petrel[1] - il), petrelXL = xl => META.petrel[2] + (xl - META.petrel[3]);
+function pidx(fi, fj, fk) {   // full-grid indices -> index of the shown property's own grid
+  const [di, dj, dk] = prop.d, [ni, nj, nk] = prop.n;
+  return [Math.min(ni - 1, Math.round(fi / di)), Math.min(nj - 1, Math.round(fj / dj)), Math.min(nk - 1, Math.round(fk / dk))];
+}
 let prop = META.props[0], data = null, nrMode = 'none', showWater = true;
 const CAM0 = JSON.parse(JSON.stringify(FIG.layout.scene.camera));   // plotly mutates the layout camera
 const NR_WHITE = '#ffffff', NR_WELL_LIGHT = '#d9d9d9';
@@ -574,7 +594,7 @@ function shownColors(p) {
   if (p.kind === 'num') return null;
   return p.colors.map((c, k) => (p.nonres.includes(k) && nrMode !== 'gray') ? NR_WHITE : c);
 }
-const pos = [Math.floor(NI / 2), Math.floor(NJ / 2), Math.min(NK - 1, META.z.findIndex(v => v >= 3000))];
+const pos = [Math.floor(GI / 2), Math.floor(GJ / 2), Math.max(0, META.gz.findIndex(v => v >= 3000))];   // full grid
 
 function colorscale(p) {
   if (p.kind !== 'num') {
@@ -591,32 +611,38 @@ function value(q) {           // code -> value shown (null = empty)
   }
   return q === 255 ? null : prop.lo + q / 254 * (prop.hi - prop.lo);
 }
-function sliceArrays(axis, idx) {
+function sliceArrays(axis, idxFull) {
   const X = [], Y = [], Z = [], S = [];
+  const [di, dj, dk] = prop.d, [ni, nj, nk] = prop.n, NJp = nj, NKp = nk;
+  const xs = j => META.gx[j * dj], ys = i => META.gy[i * di], zs = k => -META.gz[k * dk];
+  const [pi, pj, pk] = pidx(axis === 0 ? idxFull : 0, axis === 1 ? idxFull : 0, axis === 2 ? idxFull : 0);
   if (axis === 0) {           // inline: rows = depth, cols = crossline
-    for (let k = 0; k < NK; k++) {
-      const x = [], y = [], z = [], s = [];
-      for (let j = 0; j < NJ; j++) {
-        const q = data[(idx * NJ + j) * NK + k], v = value(q);
-        x.push(META.x[j]); y.push(META.y[idx]); z.push(v === null ? null : ZE[k]); s.push(v);
+    const yv = META.gy[idxFull];
+    for (let k = 0; k < nk; k++) {
+      const x = [], y = [], z = [], s = [], ze = zs(k);
+      for (let j = 0; j < nj; j++) {
+        const v = value(data[(pi * NJp + j) * NKp + k]);
+        x.push(xs(j)); y.push(yv); z.push(v === null ? null : ze); s.push(v);
       }
       X.push(x); Y.push(y); Z.push(z); S.push(s);
     }
   } else if (axis === 1) {    // crossline: rows = depth, cols = inline
-    for (let k = 0; k < NK; k++) {
-      const x = [], y = [], z = [], s = [];
-      for (let i = 0; i < NI; i++) {
-        const q = data[(i * NJ + idx) * NK + k], v = value(q);
-        x.push(META.x[idx]); y.push(META.y[i]); z.push(v === null ? null : ZE[k]); s.push(v);
+    const xv = META.gx[idxFull];
+    for (let k = 0; k < nk; k++) {
+      const x = [], y = [], z = [], s = [], ze = zs(k);
+      for (let i = 0; i < ni; i++) {
+        const v = value(data[(i * NJp + pj) * NKp + k]);
+        x.push(xv); y.push(ys(i)); z.push(v === null ? null : ze); s.push(v);
       }
       X.push(x); Y.push(y); Z.push(z); S.push(s);
     }
   } else {                    // depth slice: rows = inline, cols = crossline
-    for (let i = 0; i < NI; i++) {
+    const ze = -META.gz[idxFull];
+    for (let i = 0; i < ni; i++) {
       const x = [], y = [], z = [], s = [];
-      for (let j = 0; j < NJ; j++) {
-        const q = data[(i * NJ + j) * NK + idx], v = value(q);
-        x.push(META.x[j]); y.push(META.y[i]); z.push(v === null ? null : ZE[idx]); s.push(v);
+      for (let j = 0; j < nj; j++) {
+        const v = value(data[(i * NJp + j) * NKp + pk]);
+        x.push(xs(j)); y.push(ys(i)); z.push(v === null ? null : ze); s.push(v);
       }
       X.push(x); Y.push(y); Z.push(z); S.push(s);
     }
@@ -635,8 +661,8 @@ function drawPlane(axis) {
     hoverinfo: [prop.kind === 'num' ? 'all' : 'skip'], hovertemplate: [hover()],
     colorbar: [{ title: { text: prop.label, side: 'right' }, len: 0.6, thickness: 14 }] };
   Plotly.restyle(gd, upd, [axis]);
-  const lab = axis === 0 ? `${META.il[pos[0]]} (Petrel ${META.il_petrel[pos[0]]})`
-            : axis === 1 ? `${META.xl[pos[1]]} (Petrel ${META.xl_petrel[pos[1]]})` : `${META.z[pos[2]].toFixed(0)} m`;
+  const lab = axis === 0 ? `${META.gil[pos[0]]} (Petrel ${petrelIL(META.gil[pos[0]])})`
+            : axis === 1 ? `${META.gxl[pos[1]]} (Petrel ${petrelXL(META.gxl[pos[1]])})` : `${META.gz[pos[2]].toFixed(0)} m`;
   $('v' + axis).textContent = lab;
   if (axis < 2 && hzMode === 'lines') drawHzLines();
 }
@@ -687,9 +713,10 @@ async function loadHz(h) {
   drawHzSurface(h);
 }
 function hzSample(i, j, v) {  // value of the plane property at the horizon (+ offset), null = not shown
-  const z = v / 10 + hzOff, k = Math.round((z - META.z[0]) / (META.z[1] - META.z[0]));
-  if (k < 0 || k >= NK) return null;
-  return value(data[(i * NJ + j) * NK + k]);
+  const fk = Math.round((v / 10 + hzOff - META.gz[0]) / DZ);
+  if (fk < 0 || fk >= GK) return null;
+  const [pi, pj, pk] = pidx(Math.min(GI - 1, i * D0[0]), Math.min(GJ - 1, j * D0[1]), fk);
+  return value(data[(pi * prop.n[1] + pj) * prop.n[2] + pk]);
 }
 function hzStyle(h) {         // colour attributes of a horizon trace (fixed colour or plane property)
   if (hzColor === 'fixed') return { colorscale: [[0, h.color], [1, h.color]], cmin: 0, cmax: 1 };
@@ -716,11 +743,13 @@ function drawHzSurface(h) {
 function hzLine(h, axis) {    // intersection of the horizon with the inline (axis 0) or crossline (axis 1) plane
   const x = [], y = [], z = [], c = [], byProp = hzColor === 'prop' && data;
   const n = axis === 0 ? NJ : NI;
+  const ci = Math.min(NI - 1, Math.round(pos[0] / D0[0])), cj = Math.min(NJ - 1, Math.round(pos[1] / D0[1]));
   for (let m = 0; m < n; m++) {
-    const i = axis === 0 ? pos[0] : m, j = axis === 0 ? m : pos[1], v = h.q[i * NJ + j];
+    const i = axis === 0 ? ci : m, j = axis === 0 ? m : cj, v = h.q[i * NJ + j];
     const s = v && byProp ? hzSample(i, j, v) : 0;
     const show = v && (!byProp || s !== null);
-    x.push(META.x[j]); y.push(META.y[i]); z.push(show ? -v / 10 : null); c.push(show ? s : 0);
+    x.push(axis === 1 ? META.gx[pos[1]] : META.x[j]); y.push(axis === 0 ? META.gy[pos[0]] : META.y[i]);
+    z.push(show ? -v / 10 : null); c.push(show ? s : 0);
   }
   return { x, y, z, c };
 }
@@ -836,8 +865,8 @@ async function showWell(name) {
   } else setWells();
   if ($('wgo').checked) {
     const near = (arr, v) => arr.reduce((b, a, i) => Math.abs(a - v) < Math.abs(arr[b] - v) ? i : b, 0);
-    pos[0] = near(META.y, d.y); pos[1] = near(META.x, d.x);
-    const zmid = 0.5 * (d.z[0] + d.z[d.z.length - 1]); pos[2] = near(META.z, zmid);
+    pos[0] = near(META.gy, d.y); pos[1] = near(META.gx, d.x);
+    const zmid = 0.5 * (d.z[0] + d.z[d.z.length - 1]); pos[2] = near(META.gz, zmid);
     [0, 1, 2].forEach(a => { $('s' + a).value = pos[a]; drawPlane(a); });
   }
 }
@@ -847,7 +876,7 @@ async function showWell(name) {
   const sel = $('prop');
   META.props.forEach(p => sel.insertAdjacentHTML('beforeend', `<option value="${p.key}">${p.label}</option>`));
   sel.onchange = () => setProp(sel.value);
-  [NI, NJ, NK].forEach((n, a) => {
+  [GI, GJ, GK].forEach((n, a) => {
     const s = $('s' + a); s.min = 0; s.max = n - 1; s.step = 1; s.value = pos[a];
     s.oninput = () => { pos[a] = +s.value; drawPlane(a); };
     $('on' + a).onchange = e => { Plotly.restyle(gd, { visible: e.target.checked }, [a]); drawHzLines(); };
