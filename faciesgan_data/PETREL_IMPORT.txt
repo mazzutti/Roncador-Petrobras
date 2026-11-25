@@ -1,0 +1,35 @@
+FaciesGAN Roncador - import into Petrel (one seismic survey)
+Folder: E:\Roncador_FaciesGAN_petrelgrid\faciesgan_data
+Reservoir interval of these facies: ('RO300_t', 'RO300_b')
+
+SURVEY (created by the first SEG-Y import; all files share it)
+  = survey of the Petrel project roncador_04-26-resampled_Tiago; TWT shifted +0 ms vs the KPSDM-14 data of this project (as in that project)
+  CRS SIRGAS2000 / UTM 24S (EPSG:31984)
+  inlines 1820..2470 step 1 (651), crosslines 3414..5434 step 2 (1011)
+  corner points (inline, crossline, X, Y):
+    P1 1820 3414 413242.50 7566148.00
+    P2 1820 5434 425867.50 7566148.00
+    P3 2470 3414 413242.50 7574273.00
+  node spacing 12.5 m along X (crosslines) x 12.5 m along Y (inlines)
+
+1. TIME (TWT) - segy_twt/
+   Import > SEG-Y seismic data (SEG-Y toolbox or 'SEG-Y seismic data (*.*)'), domain TIME, 4 ms,
+   2800-4500 ms
+   Byte locations: inline 189, crossline 193, CDP X 181, CDP Y 185 (coordinate scalar at 71 = -100)
+   Files: seismic_twt.sgy (full stack), seismic_near/mid/far_twt.sgy, fac4_twt.sgy, fac7_twt.sgy
+2. DEPTH (TVDSS) - segy/  (separate depth volumes on the same survey)
+   Same byte locations, domain DEPTH, 5 m (header 5000 -> 5 m); range in the text header
+   Files: vp, vs, rho, phi, sw, vsh, seismic, fac4, fac7 (.sgy)
+3. FACIES TEMPLATE (after import, Settings > Info > Template -> discrete)
+   fac4: 0 nao-reservatorio, 1 arenito argiloso, 2 arenito com agua, 3 arenito com HC
+   fac7 (Ji-Fi): 2 areia conglomeratica, 7 shaly sand, 8 brine sand, 9 oil sand, 10 gas sand, 12 LNR, 13 UNR
+   FACIES PROBABILITIES (s14 --prob): prob_nao_reservatorio, prob_arenito_argiloso, prob_arenito_agua,
+   prob_arenito_hc - segy_twt/*_twt.sgy (TIME) and segy/*.sgy (DEPTH); 8-bit integer SEG-Y (format 8),
+   probability in percent 0-100 (continuous template, e.g. 'Probability' / general); the 4 add up to ~100
+4. HORIZONS - horizons/
+   Import (on the survey / Seismic interpretation folder) > file type 'Charisma horizon (ASCII)'
+   columns: 'INLINE :' inline crossline X Y Z ; <name>_twt.dat (ms) and <name>_depth.dat (TVDSS m, from
+   the depth model used for the cubes)
+   interpreted/      all horizons of the source used (standard: Petrel folder Horizontes_Interpretation_LTrace;
+                     legacy runs: KPSDM-14 .nhz of horizontes_legado_kpsdm14/), only where interpreted
+   framework_filled/ the 8 horizons used to build the cubes (partial ones filled between the full ones)

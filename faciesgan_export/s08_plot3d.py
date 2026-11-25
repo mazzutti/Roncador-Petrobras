@@ -1,0 +1,752 @@
+"""Step 8 - interactive 3D viewer of the model (self-contained HTML, plotly.js + a small control panel).
+
+The decimated depth cubes are embedded once (uint8, gzip, base64) and the slices are built in the browser,
+so the page stays small and every option is available without re-running Python:
+    property shown on the planes   FAC4, FAC7, VP, VS, RHO, PHI, SW, VSH, seismic
+    planes                         inline / crossline / depth slice, each with its own slider and on/off
+    horizons                       every LTrace horizon (depth-converted with the model), on/off, opacity
+    wells                          one checkbox per well (trajectory + facies log as coloured cylinders),
+                                   all / none, names on/off
+    view                           plane opacity, vertical exaggeration
+Water column: facies planes show it in light blue, continuous properties leave it empty.
+
+Usage:
+    .venv/Scripts/python.exe -m faciesgan_export.s08_plot3d [--di 2 --dj 4 --dk 4]
+Output: faciesgan_data/plots/facies_3d.html
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import gzip
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.offline import get_plotlyjs
+
+from faciesgan_export import config as C
+from faciesgan_export import readers as R
+
+F4 = C.FACIES4_DISPLAY
+F7_CODES = [2, 7, 8, 9, 10, 12, 13]
+F7_DISPLAY = {2: ("Areia conglomerática", "#f58231"), 7: ("Arenito argiloso", "#ffe119"),
+              8: ("Arenito com água", "#4363d8"), 9: ("Arenito com óleo", "#e6194b"),
+              10: ("Arenito com gás", "#f032e6"), 12: ("Não-reservatório inferior (LNR)", "#4d4d4d"),
+              13: ("Não-reservatório superior (UNR)", "#8c8c8c")}
+WATER_COL = F4[4][1]
+# (file, label, kind, colorscale)
+PROPS = [("fac4", "FAC4 – fácies FaciesGAN", "cat4", None),
+         ("fac7", "FAC7 – fácies Ji-Fi", "cat7", None),
+         ("vp", "VP (km/s)", "num", "Viridis"),
+         ("vs", "VS (km/s)", "num", "Viridis"),
+         ("rho", "Densidade (g/cm³)", "num", "Viridis"),
+         ("phi", "Porosidade (fração)", "num", "Viridis"),
+         ("sw", "Saturação de água (fração)", "num", "Blues"),
+         ("vsh", "Volume de argila (fração)", "num", "YlOrBr"),
+         ("seismic", "Sísmica (amplitude normalizada)", "num", "RdBu")]
+HZ_COLORS = ["#1b9e77", "#d95f02", "#7570b3", "#e7298a", "#66a61e", "#e6ab02", "#a6761d", "#17becf",
+             "#bcbd22", "#9467bd"]
+
+
+def pack(a: np.ndarray) -> str:
+    return base64.b64encode(gzip.compress(np.ascontiguousarray(a).tobytes(), 6)).decode("ascii")
+
+
+def facies_intervals(z, f, max_gap=2.0):
+    """Run-length encode a facies log: [(ztop, zbot, code), ...] (gaps > max_gap split intervals)."""
+    out = []
+    if len(z) == 0:
+        return out
+    s = 0
+    for k in range(1, len(z) + 1):
+        if k == len(z) or f[k] != f[s] or z[k] - z[k - 1] > max_gap:
+            zb = z[k - 1] if k == len(z) or z[k] - z[k - 1] > max_gap else z[k]
+            out.append((float(z[s]), float(max(zb, z[s] + 0.5)), int(f[s])))
+            s = k
+    return out
+
+
+def add_cylinder(acc, x, y, z0, z1, r, text, color, n=10):
+    """Append a closed vertical cylinder (x, y in km; z elevation in m) to a mesh accumulator."""
+    ang = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    cx, cy = x + r * np.cos(ang), y + r * np.sin(ang)
+    base = len(acc["x"])
+    acc["x"] += list(cx) + list(cx) + [x, x]
+    acc["y"] += list(cy) + list(cy) + [y, y]
+    acc["z"] += [z0] * n + [z1] * n + [z0, z1]
+    acc["t"] += [text] * (2 * n + 2)
+    b, t, cb, ct = base, base + n, base + 2 * n, base + 2 * n + 1
+    for q in range(n):
+        q2 = (q + 1) % n
+        acc["i"] += [b + q, b + q2, cb, ct]
+        acc["j"] += [b + q2, t + q2, b + q2, t + q]
+        acc["k"] += [t + q, t + q, b + q, t + q2]
+        acc["fc"] += [color] * 4
+
+
+def read_decimated(path, sl):
+    """cube[sl] read inline by inline (contiguous blocks; strided memmap reads are very slow on disk)."""
+    m = np.load(path, mmap_mode="r")
+    rows = range(*sl[0].indices(m.shape[0]))
+    out = np.empty((len(rows),) + m[0][sl[1:]].shape, m.dtype)
+    for n, i in enumerate(rows):
+        out[n] = np.asarray(m[i])[sl[1:]]
+    return out
+
+
+def property_blobs(sl, water):
+    """Each output cube decimated -> uint8 codes (+ metadata). Facies: palette index; continuous:
+    0..254 linear between the 0.5 / 99.5 percentiles, 255 = water / undefined."""
+    meta, blobs = [], {}
+    for key, label, kind, cs in PROPS:
+        f = C.OUT / "cubes" / f"{key}.npy"
+        if not f.exists():
+            print("  skip", key)
+            continue
+        a = read_decimated(f, sl)
+        if kind == "cat4":
+            q = np.clip(a, 0, 3).astype(np.uint8)
+            q[water] = 4
+            m = dict(classes=[F4[k][0] for k in range(5)], colors=[F4[k][1] for k in range(5)], nonres=[0])
+        elif kind == "cat7":
+            q = np.full(a.shape, len(F7_CODES), np.uint8)
+            for n, c in enumerate(F7_CODES):
+                q[a == c] = n
+            q[water] = len(F7_CODES)
+            m = dict(classes=[F7_DISPLAY[c][0] for c in F7_CODES] + [F4[4][0]],
+                     colors=[F7_DISPLAY[c][1] for c in F7_CODES] + [WATER_COL],
+                     nonres=[F7_CODES.index(12), F7_CODES.index(13)])
+        else:
+            a = a.astype(np.float32)
+            bad = water | ~np.isfinite(a)
+            lo, hi = (float(v) for v in np.percentile(a[~bad], [0.5, 99.5]))
+            if key == "seismic":
+                lo, hi = -max(abs(lo), abs(hi)), max(abs(lo), abs(hi))
+            q = np.clip(np.rint((a - lo) / max(hi - lo, 1e-9) * 254), 0, 254).astype(np.uint8)
+            q[bad] = 255
+            m = dict(lo=lo, hi=hi, colorscale=cs, reverse=key == "seismic")
+        # vertical first difference (mod 256) compresses smooth properties far better; undone in the browser
+        d = q.copy()
+        d[..., 1:] = (q[..., 1:].astype(np.int16) - q[..., :-1]) % 256
+        blobs[key] = pack(d)
+        meta.append(dict(key=key, label=label, kind=kind, **m))
+        print(f"  {key}: {len(blobs[key]) / 1e6:.1f} MB", flush=True)
+    return meta, blobs
+
+
+def horizon_blobs(il_d, xl_d, ils_full, xls_full):
+    """LTrace horizons (internal TWT) at the decimated nodes -> TVDSS with the model's depth_of_time;
+    uint16 decimetres (0 = undefined)."""
+    ax = np.load(C.WORK / "axes.npy", allow_pickle=True).item()
+    ts = ax["t"]
+    dep = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
+    ii = np.searchsorted(ils_full, il_d)
+    jj = np.searchsorted(xls_full, xl_d)
+    meta, blobs = [], {}
+    for n, name in enumerate(R.horizon_names()):
+        try:
+            t = R.load_horizon(name)[np.ix_(il_d - C.NHZ_IL0, xl_d - C.NHZ_XL0)]
+        except Exception as e:                       # noqa: BLE001
+            print("  skip horizon", name, e)
+            continue
+        kf = (t - ts[0]) / (ts[1] - ts[0])
+        ok = np.isfinite(kf) & (kf >= 0) & (kf <= len(ts) - 1)
+        k0 = np.clip(np.floor(np.nan_to_num(kf)).astype(int), 0, len(ts) - 2)
+        fr = np.nan_to_num(kf) - k0
+        z = np.full(t.shape, np.nan, np.float32)
+        for a, i in enumerate(ii):
+            col = np.asarray(dep[i][jj])                   # (nj, nt)
+            r = np.arange(len(jj))
+            z[a] = col[r, k0[a]] * (1 - fr[a]) + col[r, k0[a] + 1] * fr[a]
+        z[~ok] = np.nan
+        q = np.where(np.isfinite(z), np.clip(np.rint(z * 10), 1, 65535), 0).astype("<u2")
+        blobs[name] = pack(q)
+        meta.append(dict(name=name, color=HZ_COLORS[n % len(HZ_COLORS)],
+                         framework=name in C.FRAMEWORK, zmin=float(np.nanmin(z)), zmax=float(np.nanmax(z))))
+        print(f"  horizon {name}: TVDSS {np.nanmin(z):.0f}-{np.nanmax(z):.0f} m", flush=True)
+    return meta, blobs
+
+
+def well_traces(zg, r_km):
+    """Per well inside the grid: trajectory line, facies cylinders (one mesh), name label."""
+    wells = pd.read_parquet(C.WORK / "wells.parquet")
+    heads = pd.read_csv(C.WORK / "well_heads.csv")
+    traces, wmeta = [], []
+    for _, h in heads.sort_values("well").iterrows():
+        w = wells[wells.WELL == h.well].sort_values("TVDSS")
+        if w.empty or ("inside" in heads and not h.inside):
+            continue
+        x, y = h.x / 1000.0, h.y / 1000.0
+        pth = w.iloc[:: max(1, len(w) // 200)]
+        if h.get("trajectory", False):
+            px = np.concatenate([[x, pth.X.values[0] / 1000.0], pth.X.values / 1000.0, [pth.X.values[-1] / 1000.0]])
+            py = np.concatenate([[y, pth.Y.values[0] / 1000.0], pth.Y.values / 1000.0, [pth.Y.values[-1] / 1000.0]])
+            pz = np.concatenate([[-zg[0] + 120, -zg[0]], -pth.TVDSS.values, [-zg[-1]]])
+        else:
+            px, py, pz = [x, x], [y, y], [-zg[0] + 120, -zg[-1]]
+        src = "Ji-Fi" if h.get("facies", "") == "jifi" else "derivada dos perfis"
+        idx = [len(traces)]
+        traces.append(go.Scatter3d(x=px, y=py, z=pz, mode="lines", line=dict(color="#111111", width=3),
+                                   hoverinfo="text", text=h.well, showlegend=False, name=h.well))
+        f4 = C.facies7_to_4(w.FAC7.fillna(-1).values, w.SW.values)
+        ok = f4 >= 0
+        zw, xw, yw = w.TVDSS.values[ok], w.X.values[ok] / 1000.0, w.Y.values[ok] / 1000.0
+        acc = dict(x=[], y=[], z=[], i=[], j=[], k=[], t=[], fc=[])
+        for z0, z1, code in facies_intervals(zw, f4[ok]):
+            m_ = (zw >= z0) & (zw <= z1)
+            add_cylinder(acc, float(xw[m_].mean()), float(yw[m_].mean()), -z1, -z0, r_km,
+                         f"{h.well} ({src})<br>{F4[code][0]}<br>TVDss {z0:.0f}–{z1:.0f} m", F4[code][1])
+        if acc["x"]:
+            idx.append(len(traces))
+            traces.append(go.Mesh3d(x=acc["x"], y=acc["y"], z=acc["z"], i=acc["i"], j=acc["j"], k=acc["k"],
+                                    facecolor=acc["fc"], opacity=1.0, flatshading=True,
+                                    lighting=dict(ambient=0.75, diffuse=0.5, specular=0.1),
+                                    text=acc["t"], hoverinfo="text", showlegend=False, name=h.well))
+        lab = len(traces)
+        traces.append(go.Scatter3d(x=[x], y=[y], z=[-zg[0] + 220], mode="text", text=[h.well],
+                                   textfont=dict(size=11, color="#222222"), hoverinfo="skip", showlegend=False))
+        wmeta.append(dict(name=h.well, src=src, traces=idx, label=lab))
+    return traces, wmeta
+
+
+LOGS = [("VP", "vp", "VP (km/s)"), ("VS", "vs", "VS (km/s)"), ("RHO", "rho", "ρ (g/cm³)"),
+        ("PHI", "phi", "φ"), ("SW", "sw", "Sw"), ("VSH", "vsh", "Vsh")]
+
+
+def well_compare(zg):
+    """Per well inside the grid: the FAC4 section through the well (same as docs/figs/pocos_fac4_mosaico.png,
+    s15._well_section) and log tracks along the path, well log vs the cube cell of each sample."""
+    from faciesgan_export import s15_doc_figures as D
+    c = D.load_common()
+    w, inside, _ = D._wells_for_framework(c)
+    extra = [k for k, _, _ in LOGS if k not in w.columns]
+    logs = pd.read_parquet(C.WORK / "wells.parquet", columns=["WELL", "MD"] + extra)
+    w = w.merge(logs.drop_duplicates(["WELL", "MD"]), on=["WELL", "MD"], how="left")
+    fac = np.load(C.OUT / "cubes" / "fac4.npy", mmap_mode="r")
+    Z = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
+    cubes = {f: np.load(C.OUT / "cubes" / f"{f}.npy", mmap_mode="r") for _, f, _ in LOGS}
+    ils, xls = c["ils"], c["xls"]
+    out = {}
+    r3 = lambda a, n=3: [None if not np.isfinite(v) else round(float(v), n) for v in a]
+    for name in sorted(n for n in w.WELL.unique() if bool(inside.get(n, False))):
+        g = w[w.WELL == name]
+        d = D._well_section(c, g, fac, Z, zg)
+        if d is None:
+            continue
+        sec = np.where(np.isfinite(d["sec"]), d["sec"], 255).astype(np.uint8)       # (ns, nz)
+        st = max(1, len(d["sw"]) // 600)
+        # log tracks: samples of the section window, every ~1 m
+        gw = g[np.isfinite(g.TVDSS) & (g.TVDSS >= d["z"][0]) & (g.TVDSS <= d["z"][-1])].sort_values("TVDSS")
+        gw = gw.iloc[:: max(1, len(gw) // 700)]
+        wi, wj = R.xy_to_ilxl(gw.X.values, gw.Y.values)
+        wi = np.rint((wi - ils[0]) / C.IL_STEP).astype(int)
+        wj = np.rint((wj - xls[0]) / C.XL_STEP).astype(int)
+        wk = np.rint((gw.TVDSS.values - zg[0]) / (zg[1] - zg[0])).astype(int)
+        v = (wi >= 0) & (wi < len(ils)) & (wj >= 0) & (wj < len(xls)) & (wk >= 0) & (wk < len(zg))
+        cell = lambda cube: np.array([float(cube[a, b, k]) if ok else np.nan for a, b, k, ok in zip(wi, wj, wk, v)])
+        tr = dict(z=r3(gw.TVDSS.values, 1), f4w=[int(x) for x in gw.F4.values],
+                  f4c=[int(x) if np.isfinite(x) else -1 for x in cell(fac)])
+        for k, f, _ in LOGS:
+            tr[k + "_w"] = r3(gw[k].values)
+            tr[k + "_c"] = r3(cell(cubes[f]))
+        out[name] = dict(s=r3(d["s"], 1), z=r3(d["z"], 1), sec=pack(sec), ns=int(sec.shape[0]), nz=int(sec.shape[1]),
+                         hz={n: r3(v_, 1) for n, v_ in d["hz"].items()}, sw=r3(d["sw"][::st], 1), tz=r3(d["tz"][::st], 1),
+                         f4=[int(x) for x in d["f4"][::st]], acc=None if not np.isfinite(d["acc"]) else round(d["acc"], 3),
+                         n_lab=d["n_lab"], az=round(float(d["az"])), perp=round(d["perp"]), tracks=tr,
+                         x=float(np.nanmean(gw.X)) / 1000.0, y=float(np.nanmean(gw.Y)) / 1000.0)
+        print(f"  well {name}: FAC4 match {d['acc']:.2f}", flush=True)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(C.OUT / "plots" / "facies_3d.html"))
+    ap.add_argument("--title", default="Roncador – modelo FaciesGAN em profundidade")
+    ap.add_argument("--well-radius", type=float, default=50.0, help="well cylinder radius in metres")
+    ap.add_argument("--zoom", type=float, default=0.51, help="camera distance factor (smaller = closer)")
+    ap.add_argument("--di", type=int, default=2, help="inline decimation")
+    ap.add_argument("--dj", type=int, default=4, help="crossline decimation")
+    ap.add_argument("--dk", type=int, default=4, help="depth decimation (samples of 5 m)")
+    a = ap.parse_args()
+
+    geom = json.loads((C.OUT / "geometry.json").read_text())
+    il, xl = np.array(geom["il"]), np.array(geom["xl"])
+    zax = geom["z_tvdss_m"]
+    zg = zax["start"] + zax["step"] * np.arange(zax["n"])
+    xs, ys = np.asarray(geom["x"]) / 1000.0, np.asarray(geom["y"]) / 1000.0
+    sl = (slice(None, None, a.di), slice(None, None, a.dj), slice(None, None, a.dk))
+    il_d, xl_d, z_d = il[::a.di], xl[::a.dj], zg[::a.dk]
+    x_d, y_d = xs[::a.dj], ys[::a.di]
+    water = read_decimated(C.OUT / "cubes" / "vs.npy", sl) <= 0.0
+    print("decimated cube", water.shape, flush=True)
+
+    pmeta, pblobs = property_blobs(sl, water)
+    hmeta, hblobs = horizon_blobs(il_d, xl_d, il, xl)
+    wtr, wmeta = well_traces(zg, a.well_radius / 1000.0)
+    wcomp = well_compare(zg)
+
+    # traces: 0-2 planes (filled in the browser), then one surface per horizon, then the wells
+    plane = dict(x=[[0]], y=[[0]], z=[[0]], surfacecolor=[[0]], showscale=False, hoverinfo="skip",
+                 lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0))
+    traces = [go.Surface(name=n, **plane) for n in ("inline", "crossline", "profundidade")]
+    XH, YH = np.meshgrid(x_d, y_d)
+    for h in hmeta:
+        traces.append(go.Surface(x=XH, y=YH, z=np.zeros_like(XH), surfacecolor=np.zeros_like(XH), visible=False,
+                                 colorscale=[[0, h["color"]], [1, h["color"]]], showscale=False, opacity=0.7,
+                                 name=h["name"], hovertemplate=h["name"] + "<br>TVDss %{customdata:.0f} m<extra></extra>",
+                                 lighting=dict(ambient=0.8, diffuse=0.4, specular=0.05)))
+    h0 = 3
+    for w in wmeta:
+        w["traces"] = [t + h0 + len(hmeta) for t in w["traces"]]
+        w["label"] += h0 + len(hmeta)
+    traces += wtr
+    for n, h in enumerate(hmeta):
+        h["trace"] = h0 + n
+
+    zrange = float(zg[-1] - zg[0]) / 1000.0
+    ar = dict(x=float(np.ptp(xs)) / float(np.ptp(ys)), y=1.0)
+    fig = go.Figure(traces)
+    fig.update_layout(
+        uirevision="keep", margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
+        scene=dict(xaxis_title="X UTM (km)", yaxis_title="Y UTM (km)", zaxis_title="Elevação (m)",
+                   aspectmode="manual", aspectratio=dict(**ar, z=2.0 * zrange / float(np.ptp(ys))),
+                   camera=dict(eye=dict(x=a.zoom * 1.6, y=a.zoom * -1.6, z=a.zoom * 0.55),
+                               center=dict(x=0, y=0, z=-0.07)), uirevision="keep"))
+    meta = dict(title=a.title, ni=len(il_d), nj=len(xl_d), nk=len(z_d), il=il_d.tolist(), xl=xl_d.tolist(),
+                il_petrel=[int(C.PETREL_IL0 + (C.PETREL_IL_REF - v)) for v in il_d],
+                xl_petrel=[int(C.PETREL_XL0 + (v - C.PETREL_XL_REF)) for v in xl_d],
+                x=x_d.round(5).tolist(), y=y_d.round(5).tolist(), z=z_d.tolist(), props=pmeta, horizons=hmeta,
+                nonres_color=F4[0][1], interval=list(C.RESERVOIR_INTERVAL),
+                logs=[dict(key=k, label=l) for k, _, l in LOGS],
+                wells=wmeta, aspect=dict(**ar, zunit=zrange / float(np.ptp(ys))),
+                note=f"Cubo amostrado a cada {a.di} inlines, {a.dj} crosslines e {a.dk * zax['step']:.0f} m. "
+                     f"Inline/crossline na numeração interna (Petrel entre parênteses).")
+    html = (TEMPLATE.replace("%%TITLE%%", a.title)
+            .replace("%%PLOTLY%%", get_plotlyjs())
+            .replace("%%FIG%%", fig.to_json())
+            .replace("%%META%%", json.dumps(meta, ensure_ascii=False))
+            .replace("%%PBLOBS%%", json.dumps(pblobs))
+            .replace("%%HBLOBS%%", json.dumps(hblobs))
+            .replace("%%WCOMP%%", json.dumps(wcomp, ensure_ascii=False)))
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    print("saved", out, f"{out.stat().st_size / 1e6:.1f} MB")
+
+
+TEMPLATE = r"""<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%%TITLE%%</title>
+<style>
+:root { --bg:#f6f7f8; --panel:#ffffff; --fg:#1d2327; --muted:#5f6b72; --line:#d9dee2; --accent:#0f6378; }
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#app { display:flex; height:100vh; }
+#panel { width:320px; flex:none; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line); padding:14px 16px 24px; }
+#plot { flex:1; min-width:0; position:relative; display:flex; flex-direction:column; }
+#wpanel { display:none; height:48vh; flex:none; border-top:1px solid var(--line); background:var(--panel); flex-direction:column; }
+#whead { display:flex; justify-content:space-between; align-items:center; padding:4px 12px; font-size:13px; }
+#whead button { border:none; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
+#wbody { flex:1; display:flex; min-height:0; }
+#wsec { flex:1.3; min-width:0; } #wtracks { flex:1; min-width:0; }
+#busy { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:#1d2327; color:#fff; padding:6px 12px; border-radius:6px; font-size:13px; display:none; z-index:5; }
+h1 { font-size:16px; margin:0 0 4px; }
+.note { color:var(--muted); font-size:12px; margin:0 0 10px; }
+details { border-top:1px solid var(--line); padding:8px 0; }
+summary { font-weight:600; cursor:pointer; padding:2px 0; }
+label { display:flex; align-items:center; gap:6px; margin:4px 0; }
+select, input[type=range] { width:100%; }
+select { padding:4px; font:inherit; }
+.row { margin:8px 0; }
+.row .lab { display:flex; justify-content:space-between; font-size:13px; }
+.row .val { color:var(--muted); font-variant-numeric:tabular-nums; }
+.legend { display:grid; grid-template-columns:14px 1fr; gap:4px 8px; align-items:center; font-size:13px; margin:6px 0; }
+.sw { width:14px; height:14px; border:1px solid #0003; border-radius:2px; }
+.btns { display:flex; gap:6px; margin:6px 0; }
+.btns button { flex:1; font:inherit; font-size:12px; padding:4px; border:1px solid var(--line); background:#fff; border-radius:4px; cursor:pointer; }
+.btns button:hover { border-color:var(--accent); }
+#wells { max-height:260px; overflow-y:auto; columns:2; column-gap:10px; font-size:13px; }
+#wells label { margin:2px 0; break-inside:avoid; }
+.hz-sw { width:12px; height:12px; border-radius:2px; flex:none; }
+@media (max-width:760px) { #app { flex-direction:column; height:auto; } #panel { width:100%; border-right:none; border-bottom:1px solid var(--line); } #plot { height:80vh; } }
+</style>
+<script>%%PLOTLY%%</script>
+</head><body>
+<div id="app">
+<div id="panel">
+  <h1>%%TITLE%%</h1>
+  <p class="note" id="note"></p>
+  <details open><summary>Propriedade</summary>
+    <div class="row"><select id="prop"></select></div>
+    <div class="row" id="nrrow"><div class="lab"><span>Não-reservatório</span></div>
+      <select id="nr"><option value="none">transparente (só reservatório)</option><option value="white">branco</option><option value="gray">cinza</option></select></div>
+    <div id="legend" class="legend"></div>
+  </details>
+  <details open><summary>Planos</summary>
+    <label><input type="checkbox" id="on0" checked> Inline</label>
+    <div class="row"><div class="lab"><span>Inline</span><span class="val" id="v0"></span></div><input type="range" id="s0"></div>
+    <label><input type="checkbox" id="on1" checked> Crossline</label>
+    <div class="row"><div class="lab"><span>Crossline</span><span class="val" id="v1"></span></div><input type="range" id="s1"></div>
+    <label><input type="checkbox" id="on2" checked> Fatia em profundidade</label>
+    <div class="row"><div class="lab"><span>TVDss</span><span class="val" id="v2"></span></div><input type="range" id="s2"></div>
+    <label><input type="checkbox" id="water" checked> Mostrar coluna d'água <span class="note" style="margin:0">(fácies)</span></label>
+    <div class="row"><div class="lab"><span>Opacidade dos planos</span><span class="val" id="vop"></span></div><input type="range" id="op" min="10" max="100" step="5" value="80"></div>
+  </details>
+  <details open><summary>Horizontes</summary>
+    <div class="row"><div class="lab"><span>Mostrar como</span></div>
+      <select id="hzmode"><option value="lines">linhas nos planos inline / crossline</option><option value="surf">superfícies</option></select></div>
+    <div id="hz"></div>
+    <div class="row"><div class="lab"><span>Opacidade dos horizontes</span><span class="val" id="vhop"></span></div><input type="range" id="hop" min="10" max="100" step="5" value="70"></div>
+  </details>
+  <details open><summary>Poços</summary>
+    <div class="btns"><button id="wall">Todos</button><button id="wnone">Nenhum</button></div>
+    <label><input type="checkbox" id="wlab" checked> Mostrar nomes</label>
+    <div id="wells"></div>
+    <div class="legend" id="wlegend"></div>
+  </details>
+  <details open><summary>Comparar poço</summary>
+    <div class="row"><select id="wsel"><option value="">— escolha um poço —</option></select></div>
+    <label><input type="checkbox" id="wiso" checked> Mostrar só este poço no 3D</label>
+    <label><input type="checkbox" id="wgo" checked> Levar os planos até o poço</label>
+    <p class="note" id="wacc"></p>
+  </details>
+  <details><summary>Visualização</summary>
+    <div class="row"><div class="lab"><span>Exagero vertical</span><span class="val" id="vex"></span></div><input type="range" id="ex" min="1" max="6" step="0.5" value="2"></div>
+    <div class="btns"><button id="reset">Restaurar câmera</button></div>
+  </details>
+</div>
+<div id="plot"><div id="busy">carregando…</div>
+  <div id="gd" style="width:100%;flex:1;min-height:0"></div>
+  <div id="wpanel"><div id="whead"><b id="wtitle"></b><button id="wclose" title="fechar">×</button></div>
+    <div id="wbody"><div id="wsec"></div><div id="wtracks"></div></div></div>
+</div>
+</div>
+<script>
+const FIG = %%FIG%%;
+const META = %%META%%;
+const PBLOBS = %%PBLOBS%%;
+const HBLOBS = %%HBLOBS%%;
+const WCOMP = %%WCOMP%%;
+const gd = document.getElementById('gd');
+const $ = id => document.getElementById(id);
+const busy = on => { $('busy').style.display = on ? 'block' : 'none'; };
+const cache = {};
+async function inflate(b64) {
+  const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function propData(key) {
+  if (!cache['p' + key]) {
+    busy(true);
+    const d = await inflate(PBLOBS[key]);          // vertical differences mod 256 -> codes
+    for (let c = 0; c < d.length; c += NK) for (let k = 1; k < NK; k++) d[c + k] = (d[c + k] + d[c + k - 1]) & 255;
+    cache['p' + key] = d;
+    busy(false);
+  }
+  return cache['p' + key];
+}
+async function hzData(name) {
+  if (!cache['h' + name]) { const u8 = await inflate(HBLOBS[name]); cache['h' + name] = new Uint16Array(u8.buffer); }
+  return cache['h' + name];
+}
+const NI = META.ni, NJ = META.nj, NK = META.nk;
+const ZE = META.z.map(v => -v);
+let prop = META.props[0], data = null, nrMode = 'none', showWater = true;
+const CAM0 = JSON.parse(JSON.stringify(FIG.layout.scene.camera));   // plotly mutates the layout camera
+const NR_WHITE = '#ffffff', NR_WELL_LIGHT = '#d9d9d9';
+function isNonres(q) { return prop.kind !== 'num' && prop.nonres.includes(q); }
+function shownColors(p) {
+  if (p.kind === 'num') return null;
+  return p.colors.map((c, k) => (p.nonres.includes(k) && nrMode !== 'gray') ? NR_WHITE : c);
+}
+const pos = [Math.floor(NI / 2), Math.floor(NJ / 2), Math.min(NK - 1, META.z.findIndex(v => v >= 3000))];
+
+function colorscale(p) {
+  if (p.kind !== 'num') {
+    const cols = shownColors(p), n = cols.length, cs = [];
+    cols.forEach((c, k) => { cs.push([k / n, c]); cs.push([(k + 1) / n, c]); });
+    return cs;
+  }
+  return p.colorscale;
+}
+function value(q) {           // code -> value shown (null = empty)
+  if (prop.kind !== 'num') {
+    if (!showWater && q === prop.colors.length - 1) return null;      // last class = water column
+    return (nrMode === 'none' && isNonres(q)) ? null : q;
+  }
+  return q === 255 ? null : prop.lo + q / 254 * (prop.hi - prop.lo);
+}
+function sliceArrays(axis, idx) {
+  const X = [], Y = [], Z = [], S = [];
+  if (axis === 0) {           // inline: rows = depth, cols = crossline
+    for (let k = 0; k < NK; k++) {
+      const x = [], y = [], z = [], s = [];
+      for (let j = 0; j < NJ; j++) {
+        const q = data[(idx * NJ + j) * NK + k], v = value(q);
+        x.push(META.x[j]); y.push(META.y[idx]); z.push(v === null ? null : ZE[k]); s.push(v);
+      }
+      X.push(x); Y.push(y); Z.push(z); S.push(s);
+    }
+  } else if (axis === 1) {    // crossline: rows = depth, cols = inline
+    for (let k = 0; k < NK; k++) {
+      const x = [], y = [], z = [], s = [];
+      for (let i = 0; i < NI; i++) {
+        const q = data[(i * NJ + idx) * NK + k], v = value(q);
+        x.push(META.x[idx]); y.push(META.y[i]); z.push(v === null ? null : ZE[k]); s.push(v);
+      }
+      X.push(x); Y.push(y); Z.push(z); S.push(s);
+    }
+  } else {                    // depth slice: rows = inline, cols = crossline
+    for (let i = 0; i < NI; i++) {
+      const x = [], y = [], z = [], s = [];
+      for (let j = 0; j < NJ; j++) {
+        const q = data[(i * NJ + j) * NK + idx], v = value(q);
+        x.push(META.x[j]); y.push(META.y[i]); z.push(v === null ? null : ZE[idx]); s.push(v);
+      }
+      X.push(x); Y.push(y); Z.push(z); S.push(s);
+    }
+  }
+  return { X, Y, Z, S };
+}
+function hover() {
+  if (prop.kind === 'num') return prop.label + ': %{surfacecolor:.3f}<extra></extra>';
+  return null;
+}
+function drawPlane(axis) {
+  const a = sliceArrays(axis, pos[axis]);
+  const upd = { x: [a.X], y: [a.Y], z: [a.Z], surfacecolor: [a.S], colorscale: [colorscale(prop)],
+    reversescale: [!!prop.reverse], showscale: [prop.kind === 'num' && axis === 0],
+    cmin: [prop.kind === 'num' ? prop.lo : -0.5], cmax: [prop.kind === 'num' ? prop.hi : prop.colors.length - 0.5],
+    hoverinfo: [prop.kind === 'num' ? 'all' : 'skip'], hovertemplate: [hover()],
+    colorbar: [{ title: { text: prop.label, side: 'right' }, len: 0.6, thickness: 14 }] };
+  Plotly.restyle(gd, upd, [axis]);
+  const lab = axis === 0 ? `${META.il[pos[0]]} (Petrel ${META.il_petrel[pos[0]]})`
+            : axis === 1 ? `${META.xl[pos[1]]} (Petrel ${META.xl_petrel[pos[1]]})` : `${META.z[pos[2]].toFixed(0)} m`;
+  $('v' + axis).textContent = lab;
+  if (axis < 2 && hzMode === 'lines') drawHzLines();
+}
+function drawLegend() {
+  const el = $('legend');
+  el.innerHTML = '';
+  if (prop.kind === 'num') { el.style.display = 'none'; return; }
+  el.style.display = 'grid';
+  const cols = shownColors(prop);
+  prop.classes.forEach((c, k) => {
+    const hidden = (nrMode === 'none' && prop.nonres.includes(k)) || (!showWater && k === prop.colors.length - 1);
+    el.insertAdjacentHTML('beforeend', `<span class="sw" style="background:${hidden ? 'transparent' : cols[k]};${hidden ? 'border-style:dashed' : ''}"></span><span>${c}${hidden ? ' (oculto)' : ''}</span>`);
+  });
+}
+function wellColors() {       // non-reservoir cylinders of the wells: grey, or light grey when the planes hide it
+  const c = nrMode === 'gray' ? META.nonres_color : NR_WELL_LIGHT;
+  const idx = [], fcs = [];
+  META.wells.forEach(w => w.traces.forEach(t => {
+    const tr = FIG.data[t];
+    if (tr.type !== 'mesh3d') return;
+    if (!tr._fc0) tr._fc0 = tr.facecolor.slice();
+    idx.push(t); fcs.push(tr._fc0.map(x => x === META.nonres_color ? c : x));
+  }));
+  if (idx.length) Plotly.restyle(gd, { facecolor: fcs }, idx);
+  const f4 = META.props.find(p => p.key === 'fac4');
+  if (f4) $('wlegend').innerHTML = '<span></span><span class="note" style="margin:0">fácies FAC4 medidas nos poços:</span>' +
+    f4.classes.slice(0, 4).map((n, k) => `<span class="sw" style="background:${k === 0 ? c : f4.colors[k]}"></span><span>${n}</span>`).join('');
+}
+function setNonres(mode) {
+  nrMode = mode;
+  if (prop.kind !== 'num') { drawLegend(); [0, 1, 2].forEach(drawPlane); }
+  wellColors();
+  if ($('wsel').value) showWell($('wsel').value);
+}
+async function setProp(key) {
+  prop = META.props.find(p => p.key === key);
+  data = await propData(key);
+  $('nrrow').style.display = prop.kind === 'num' ? 'none' : 'block';
+  drawLegend();
+  [0, 1, 2].forEach(drawPlane);
+}
+let hzMode = 'lines';
+async function loadHz(h) {
+  if (h.q) return;
+  h.q = await hzData(h.name);
+  const Z = [], CD = [];
+  for (let i = 0; i < NI; i++) {
+    const z = [], cd = [];
+    for (let j = 0; j < NJ; j++) { const v = h.q[i * NJ + j]; z.push(v ? -v / 10 : null); cd.push(v ? v / 10 : null); }
+    Z.push(z); CD.push(cd);
+  }
+  Plotly.restyle(gd, { z: [Z], customdata: [CD] }, [h.trace]);
+}
+function hzLine(h, axis) {    // intersection of the horizon with the inline (axis 0) or crossline (axis 1) plane
+  const x = [], y = [], z = [];
+  if (axis === 0) { const i = pos[0]; for (let j = 0; j < NJ; j++) { const v = h.q[i * NJ + j]; x.push(META.x[j]); y.push(META.y[i]); z.push(v ? -v / 10 : null); } }
+  else { const j = pos[1]; for (let i = 0; i < NI; i++) { const v = h.q[i * NJ + j]; x.push(META.x[j]); y.push(META.y[i]); z.push(v ? -v / 10 : null); } }
+  return { x, y, z };
+}
+function drawHzLines() {      // refresh the line traces of every horizon (after a slider move or a toggle)
+  const idx = [], X = [], Y = [], Zl = [], vis = [];
+  META.horizons.forEach(h => {
+    if (h.lines === undefined) return;
+    const on = hzMode === 'lines' && $('h_' + h.name).checked && h.q;
+    [0, 1].forEach(a => {
+      const show = on && $('on' + a).checked;
+      const l = show ? hzLine(h, a) : { x: [], y: [], z: [] };
+      idx.push(h.lines[a]); X.push(l.x); Y.push(l.y); Zl.push(l.z); vis.push(!!show);
+    });
+  });
+  if (idx.length) Plotly.restyle(gd, { x: X, y: Y, z: Zl, visible: vis }, idx);
+}
+async function toggleHz(h, on) {
+  if (on) await loadHz(h);
+  Plotly.restyle(gd, { visible: on && hzMode === 'surf' }, [h.trace]);
+  drawHzLines();
+}
+async function setHzMode(mode) {
+  hzMode = mode;
+  for (const h of META.horizons) if ($('h_' + h.name).checked) await loadHz(h);
+  Plotly.restyle(gd, { visible: META.horizons.map(h => mode === 'surf' && $('h_' + h.name).checked) }, META.horizons.map(h => h.trace));
+  drawHzLines();
+}
+function setWells() {
+  const lab = $('wlab').checked, vis = [], idx = [];
+  META.wells.forEach(w => {
+    const on = $('w_' + w.name).checked;
+    w.traces.forEach(t => { idx.push(t); vis.push(on); });
+    idx.push(w.label); vis.push(on && lab);
+  });
+  Plotly.restyle(gd, { visible: vis }, idx);
+}
+function setAspect() {
+  const ex = parseFloat($('ex').value);
+  $('vex').textContent = ex + 'x';
+  Plotly.relayout(gd, { 'scene.aspectratio': { x: META.aspect.x, y: META.aspect.y, z: ex * META.aspect.zunit } });
+}
+
+
+// ---------------------------------------------------------------- well comparison
+function f4Colors() {
+  const f4 = META.props.find(p => p.key === 'fac4');
+  const save = prop; prop = f4; const c = shownColors(f4); prop = save;
+  return c;
+}
+async function showWell(name) {
+  const panel = $('wpanel');
+  if (!name) { panel.style.display = 'none'; Plotly.Plots.resize(gd); setWells(); $('wacc').textContent = ''; return; }
+  const d = WCOMP[name], cols = f4Colors(), wm = META.wells.find(w => w.name === name);
+  panel.style.display = 'flex';
+  $('wtitle').textContent = `${name} · fácies ${wm ? wm.src : ''} · seção pelo poço (azimute ${d.az}°, poço a até ${d.perp} m da seção)`;
+  $('wacc').textContent = d.acc === null ? 'Acerto FAC4 poço × cubo: – (poucas amostras no intervalo)'
+    : `Acerto FAC4 poço × cubo no intervalo ${META.interval.join('–')}: ${d.acc.toFixed(2)} (${d.n_lab} amostras)`;
+  // section (FAC4 cube) + well facies on top
+  const sec = await inflate(d.sec), Zs = [];
+  for (let k = 0; k < d.nz; k++) { const row = []; for (let s = 0; s < d.ns; s++) { const v = sec[s * d.nz + k]; row.push(v === 255 ? null : v); } Zs.push(row); }
+  const n4 = 4, cs = [];
+  cols.slice(0, 4).forEach((c, k) => { cs.push([k / n4, c]); cs.push([(k + 1) / n4, c]); });
+  const traces = [{ type: 'heatmap', x: d.s, y: d.z, z: Zs, colorscale: cs, zmin: -0.5, zmax: 3.5, showscale: false,
+    hovertemplate: 'dist %{x:.0f} m<br>TVDss %{y:.0f} m<extra></extra>' }];
+  META.interval.forEach((n, q) => traces.push({ type: 'scatter', mode: 'lines', x: d.s, y: d.hz[n], name: n,
+    line: { color: q ? '#111111' : '#f58231', dash: 'dash', width: 1.5 }, hoverinfo: 'name' }));
+  traces.push({ type: 'scatter', mode: 'lines', x: d.sw, y: d.tz, line: { color: '#000', width: 12 }, hoverinfo: 'skip', showlegend: false });
+  traces.push({ type: 'scatter', mode: 'markers', x: d.sw, y: d.tz, showlegend: false,
+    marker: { symbol: 'square', size: 8, color: d.f4.map(f => f >= 0 ? (f === 0 ? META.nonres_color : cols[f]) : '#d0d0d0') },
+    hovertemplate: 'poço<br>TVDss %{y:.0f} m<extra></extra>' });
+  Plotly.react('wsec', traces, { margin: { l: 55, r: 10, t: 10, b: 40 }, showlegend: true,
+    legend: { x: 0.01, y: 0.01, bgcolor: 'rgba(255,255,255,0.8)', font: { size: 11 } },
+    xaxis: { title: 'distância ao longo da seção (m)' }, yaxis: { title: 'TVDss (m)', autorange: 'reversed' },
+    plot_bgcolor: '#f2f2f2' }, { responsive: true, displaylogo: false });
+  // tracks: FAC4 well | cube, then logs well (black) vs cube (red)
+  const tr = d.tracks, nt = 2 + META.logs.length, gap = 0.012, wdt = (1 - gap * (nt - 1)) / nt, lay = {
+    margin: { l: 50, r: 10, t: 28, b: 30 }, showlegend: false, yaxis: { autorange: 'reversed', title: 'TVDss (m)' } };
+  const T = [], col4 = f => f >= 0 ? (f === 0 ? META.nonres_color : cols[f]) : '#d0d0d0';
+  const ann = [];
+  ['f4w', 'f4c'].forEach((key, q) => {
+    const xa = 'x' + (q ? q + 1 : '');
+    T.push({ type: 'bar', orientation: 'h', x: tr.z.map(() => 1), y: tr.z, base: 0, xaxis: xa, yaxis: 'y', width: 1.2,
+      marker: { color: tr[key].map(col4), line: { width: 0 } }, hoverinfo: 'skip' });
+    ann.push({ text: q ? 'FAC4 cubo' : 'FAC4 poço', xref: xa + ' domain', yref: 'paper', x: 0.5, y: 1.0, yanchor: 'bottom', showarrow: false, font: { size: 11 } });
+  });
+  META.logs.forEach((lg, n) => {
+    const q = n + 2, xa = 'x' + (q + 1);
+    T.push({ type: 'scatter', mode: 'lines', x: tr[lg.key + '_w'], y: tr.z, xaxis: xa, yaxis: 'y', line: { color: '#111', width: 1 }, name: 'poço', hovertemplate: lg.label + ' poço %{x:.3f}<extra></extra>' });
+    T.push({ type: 'scatter', mode: 'lines', x: tr[lg.key + '_c'], y: tr.z, xaxis: xa, yaxis: 'y', line: { color: '#e6194b', width: 1.6 }, name: 'cubo', hovertemplate: lg.label + ' cubo %{x:.3f}<extra></extra>' });
+    ann.push({ text: lg.label, xref: xa + ' domain', yref: 'paper', x: 0.5, y: 1.0, yanchor: 'bottom', showarrow: false, font: { size: 11 } });
+  });
+  for (let q = 0; q < nt; q++) {
+    const k = 'xaxis' + (q ? q + 1 : '');
+    lay[k] = { domain: [q * (wdt + gap), q * (wdt + gap) + wdt], showgrid: q >= 2, tickfont: { size: 9 }, zeroline: false };
+    if (q < 2) Object.assign(lay[k], { range: [0, 1], showticklabels: false });
+  }
+  lay.annotations = ann.concat([{ text: 'preto = poço · vermelho = cubo na célula do poço', xref: 'paper', yref: 'paper', x: 1, y: -0.07, xanchor: 'right', showarrow: false, font: { size: 10, color: '#5f6b72' } }]);
+  lay.bargap = 0;
+  Plotly.react('wtracks', T, lay, { responsive: true, displaylogo: false });
+  Plotly.Plots.resize(gd);
+  // 3D: isolate the well and bring the planes to it
+  if ($('wiso').checked) {
+    const vis = [], idx = [];
+    META.wells.forEach(w => { const on = w.name === name; w.traces.forEach(t => { idx.push(t); vis.push(on); }); idx.push(w.label); vis.push(on); });
+    Plotly.restyle(gd, { visible: vis }, idx);
+  } else setWells();
+  if ($('wgo').checked) {
+    const near = (arr, v) => arr.reduce((b, a, i) => Math.abs(a - v) < Math.abs(arr[b] - v) ? i : b, 0);
+    pos[0] = near(META.y, d.y); pos[1] = near(META.x, d.x);
+    const zmid = 0.5 * (d.z[0] + d.z[d.z.length - 1]); pos[2] = near(META.z, zmid);
+    [0, 1, 2].forEach(a => { $('s' + a).value = pos[a]; drawPlane(a); });
+  }
+}
+(async function init() {
+  $('note').textContent = META.note;
+  const sel = $('prop');
+  META.props.forEach(p => sel.insertAdjacentHTML('beforeend', `<option value="${p.key}">${p.label}</option>`));
+  sel.onchange = () => setProp(sel.value);
+  [NI, NJ, NK].forEach((n, a) => {
+    const s = $('s' + a); s.min = 0; s.max = n - 1; s.step = 1; s.value = pos[a];
+    s.oninput = () => { pos[a] = +s.value; drawPlane(a); };
+    $('on' + a).onchange = e => { Plotly.restyle(gd, { visible: e.target.checked }, [a]); drawHzLines(); };
+  });
+  $('op').oninput = () => { const o = $('op').value / 100; $('vop').textContent = $('op').value + '%'; Plotly.restyle(gd, { opacity: o }, [0, 1, 2]); };
+  $('vop').textContent = $('op').value + '%';
+  const hz = $('hz');
+  META.horizons.forEach(h => {
+    hz.insertAdjacentHTML('beforeend', `<label><input type="checkbox" id="h_${h.name}"><span class="hz-sw" style="background:${h.color}"></span>${h.name}${h.framework ? ' <span class="note" style="margin:0">(arcabouço)</span>' : ''}</label>`);
+  });
+  META.horizons.forEach(h => { $('h_' + h.name).onchange = e => toggleHz(h, e.target.checked); });
+  $('hzmode').onchange = e => setHzMode(e.target.value);
+  $('hop').oninput = () => { $('vhop').textContent = $('hop').value + '%'; Plotly.restyle(gd, { opacity: $('hop').value / 100 }, META.horizons.map(h => h.trace)); };
+  $('vhop').textContent = $('hop').value + '%';
+  const wl = $('wells');
+  META.wells.forEach(w => wl.insertAdjacentHTML('beforeend', `<label title="fácies ${w.src}"><input type="checkbox" id="w_${w.name}" checked>${w.name}</label>`));
+  META.wells.forEach(w => { $('w_' + w.name).onchange = setWells; });
+  $('wlab').onchange = setWells;
+  $('wall').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = true); setWells(); };
+  $('wnone').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = false); setWells(); };
+  $('nr').onchange = e => setNonres(e.target.value);
+  $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); };
+  $('ex').oninput = setAspect;
+  const ws = $('wsel');
+  Object.keys(WCOMP).forEach(n => ws.insertAdjacentHTML('beforeend', `<option value="${n}">${n}${WCOMP[n].acc === null ? '' : ' · acerto ' + WCOMP[n].acc.toFixed(2)}</option>`));
+  ws.onchange = () => showWell(ws.value);
+  $('wiso').onchange = () => showWell(ws.value);
+  $('wclose').onclick = () => { ws.value = ''; showWell(''); };
+  $('reset').onclick = () => Plotly.relayout(gd, { 'scene.camera': JSON.parse(JSON.stringify(CAM0)) });
+  await Plotly.newPlot(gd, FIG.data, FIG.layout, { responsive: true, displaylogo: false });
+  // two line traces per horizon (inline, crossline), appended after the wells
+  const lt = [];
+  META.horizons.forEach(h => { h.lines = [gd.data.length + lt.length, gd.data.length + lt.length + 1];
+    [0, 1].forEach(() => lt.push({ type: 'scatter3d', mode: 'lines', x: [], y: [], z: [], visible: false, showlegend: false,
+      name: h.name, line: { color: h.color, width: 6 }, hovertemplate: h.name + '<br>elevação %{z:.0f} m<extra></extra>', connectgaps: false })); });
+  if (lt.length) await Plotly.addTraces(gd, lt);
+  setAspect();
+  wellColors();
+  await setProp(META.props[0].key);
+  [0, 1, 2].forEach(a => Plotly.restyle(gd, { opacity: $('op').value / 100 }, [a]));
+})();
+</script>
+</body></html>
+"""
+
+
+if __name__ == "__main__":
+    main()

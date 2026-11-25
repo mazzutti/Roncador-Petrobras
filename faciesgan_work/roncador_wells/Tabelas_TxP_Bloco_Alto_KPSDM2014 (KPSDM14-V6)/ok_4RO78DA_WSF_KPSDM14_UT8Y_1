@@ -1,0 +1,32 @@
+            Well Data Export    
+Project             :  RO_UT8Y
+Cartographic System :  <GBDI-UORIO-PROJ> SIRGAS2000-UTM-MC39
+Depth Mode          :  TVD
+Depth Unit          :  International meters
+Distance Unit       :  meters
+Format File         :  /apps/LandMark/OW5000/OpenWorks/OW_SYS_DATA/owioformats/wlx/TD_Prof_all.wlx
+Date                :  Thu Jan 29 09:24:15 2015
+
+
+TDP1       742810387600              
+TDP2
+TDP3            WSF_KPSDM14_UT8Y_1               0.0000      
+TDP4         TWT            MDKB           TVDMSL 
+TDP5        0.0000          0.0000          0.0000
+TDP5     2440.4785       1824.5156       1824.5156
+TDP5     3215.6843       2577.0000       2577.0000
+TDP5     3284.0281       2665.2485       2665.2485
+TDP5     3304.5110       2689.0642       2689.0642
+TDP5     3353.9941       2760.2520       2760.2520
+TDP5     3394.3958       2812.2139       2812.2139
+TDP5     3523.4570       2954.8489       2954.8489
+TDP5     3617.2715       3072.0227       3072.0227
+TDP5     3672.2424       3134.1172       3134.1172
+TDP5     3761.6726       3241.7646       3241.7646
+TDP5     3806.3096       3304.5518       3304.5518
+TDP5     3859.9739       3399.9883       3399.9883
+TDP5     3915.5659       3501.4004       3501.4004
+TDP5     3983.4861       3631.9978       3631.9978
+TDP5     4042.7075       3770.3027       3770.3027
+TDP5     4103.5342       3914.5176       3914.5176
+TDP5     4188.3989       4118.7935       4118.7935

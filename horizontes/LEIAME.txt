@@ -1,0 +1,12 @@
+Horizontes do projeto (padrao desde 23/11/2026): somente a pasta Petrel Horizontes_Interpretation_LTrace
+do projeto roncador_04-26-resampled_Tiago, exportada em CPS-3 (grade 12,5 m, valores em TWT ms na
+referencia interna do projeto - medido: atraso 0 ms na sismica QMarine2012, +9 ms no AVA_BF001B_2005).
+Copia de E:\Roncador_FaciesGAN_petrelgrid\horizontes_ltrace (exportacao original).
+
+FDM (fundo do mar): a exportacao do Petrel cobre so ~22 % da grade (_original\FDM_LTrace_parcial_charisma,
+IL 1947-2282 / XL 4192-5032 Petrel). O arquivo FDM desta pasta e a grade completa: LTrace onde existe e,
+fora, o legado FDM_t_SU12_T_pstm_V2_filled.nhz deslocado -1,91 ms (mediana da sobreposicao; emenda
+continua, salto mediano 0,75 ms). Decisao do usuario em 23/11/2026.
+
+Horizontes antigos (KPSDM-14, Jason .nhz) arquivados em ..\horizontes_legado_kpsdm14 (modo legado:
+FACIESGAN_HORIZONS=kpsdm14).

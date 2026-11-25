@@ -1,0 +1,331 @@
+"""Step 11 - final facies cube: 3-member ensemble + vertical Markov chain (replaces the s03 facies).
+
+Chosen in the blind-well tests (s10c/s10d/s10e/s10f): FAC4 76.0 %, balanced 54.3 % (s03 classifier
+76.8 % / 48.8 %; brine sand recall 46 % vs 26 %, oil/gas sand 88 % vs 83 %).
+Members, trained on all wells (derived labels at DERIVED_WEIGHT):
+    pg  s03 seismic facies classifier (same features)
+    pb  Bayesian: p(AI, EI30 | facies, zone)^0.5 * pc   (inverted AI, EI30 from s10; KDE tabulated)
+    pc  context prior p(facies | zone, relative position, time below seabed, property trends)
+e = (pg + pb + pc) / 3; Markov chain along each trace (time increasing downwards): local evidence
+e / p(facies), transition matrix counted on consecutive well cells; posterior marginals by
+forward-backward. Post-processing as s03: rule from VSH/PHI/SW in zones without well facies, water
+column, hard well facies at the well cells, non-reservoir outside config.RESERVOIR_INTERVAL.
+Run after s03 (needs time_VSH/PHI/SW) and s10; then s04, s07, s08.
+Outputs (WORK): time_FAC7.npy, time_FAC4.npy (s03 versions kept as *_gbc.npy),
+                time_FACP.npy uint8 (nil, nxl, nt, nclass) posterior x 255, facp_classes.npy
+"""
+
+from __future__ import annotations
+
+import shutil
+
+import numpy as np
+import pandas as pd
+from scipy.stats import gaussian_kde
+from sklearn.ensemble import HistGradientBoostingClassifier
+
+from faciesgan_export import config as C
+from faciesgan_export import readers as R
+from faciesgan_export.s03_model import (DERIVED_WEIGHT, NZONE, PROPS, STACKS, Trend, build_X, force_nonreservoir,
+                                        gbc, seismic_features, upscale_wells, zone_coords_cube)
+from faciesgan_export.s10c_bayes_facies import ei_log
+
+ALPHA = 0.5
+KDE_GRID = 160
+FLUID_GAMMA = 3.0            # s12 test: brine recall 46 -> 54 %, FAC4 76.0 -> 76.5 %, balanced 54.3 -> 55.8 %
+SAND = (2, 8, 9, 10)
+HC = (9, 10)
+# O/A contacts (marcadores/bloco_alto.csv) combined with the tree fluid model (logit mean) where a contact
+# well is within ~OA_L_KM. Only contacts observed in the logs (sand above and below); RO_047, RO_64D and
+# RO_78DA have no sand below their O/A pick. s12 test 25/11/2026 (with RO330sA_t/_b in the framework):
+# FAC4 77.5 -> 77.6 %, balanced 59.4 -> 60.0 %, brine recall 62 -> 64 %. FACIESGAN_OA_WELLS overrides, "" = off.
+import os as _os
+OA_WELLS = tuple(w for w in _os.environ.get("FACIESGAN_OA_WELLS",
+                                           "RO_020,RO_023,RO_030,RO_033,RO_06A,RO_090D").split(",") if w)
+OA_L_KM, OA_H_M, OA_MIN_W = 1.5, 15.0, 0.2
+
+
+def oa_contacts(wells_keep=None):
+    """O/A (oil-water) contacts of bloco_alto.csv (MD) -> {WELL: (X km, Y km, TVDSS m)} at the contact point."""
+    mk = R.read_markers()
+    w = pd.read_parquet(C.WORK / "wells.parquet", columns=["WELL", "MD", "TVDSS", "X", "Y"])
+    keys = {R.well_key(n): n for n in w.WELL.unique()}
+    out = {}
+    for name, md in mk["O/A"].dropna().items():
+        wn = keys.get(R.well_key(name))
+        if wn is None or name.endswith("cond20wat") or (wells_keep is not None and wn not in wells_keep):
+            continue
+        g = w[w.WELL == wn].sort_values("MD")
+        if not (g.MD.min() <= md <= g.MD.max()):
+            continue
+        out[wn] = tuple(float(np.interp(md, g.MD, g[c])) / s for c, s in (("X", 1000.0), ("Y", 1000.0), ("TVDSS", 1.0)))
+    return out
+
+
+def fluid_contact(contacts, test_well, FXte):
+    """p(HC) from the O/A contact depth interpolated (Gaussian kernel, OA_L_KM) between the contact wells
+    (test_well excluded, for the blind-well test): logistic in (contact - TVDSS) / OA_H_M. FXte columns:
+    X km, Y km, TVDSS / 50. Returns (p, kernel weight sum); weight < OA_MIN_W = no contact nearby."""
+    c = np.array([v for w, v in contacts.items() if w != test_well])
+    dx = FXte[:, 0][:, None] - c[None, :, 0]
+    dy = FXte[:, 1][:, None] - c[None, :, 1]
+    k = np.exp(-0.5 * (dx * dx + dy * dy) / OA_L_KM ** 2)
+    ks = k.sum(1)
+    zc = (k @ c[:, 2]) / np.maximum(ks, 1e-12)
+    p = 1.0 / (1.0 + np.exp(-(zc - FXte[:, 2] * 50.0) / OA_H_M))
+    return p, ks
+
+
+def combine_contact(ph, contacts, FXte, test_well=None):
+    """Tree fluid probability ph combined with the contact model: logit mean near a contact, ph elsewhere."""
+    if not contacts:
+        return ph
+    pc_, ks = fluid_contact(contacts, test_well, FXte)
+    lg = lambda p: np.log(np.clip(p, 0.02, 0.98) / (1 - np.clip(p, 0.02, 0.98)))
+    return np.where(ks >= OA_MIN_W, 1 / (1 + np.exp(-0.5 * (lg(pc_) + lg(ph)))), ph)
+
+
+def main(test=False, dump_section=None):
+    ax = np.load(C.WORK / "axes.npy", allow_pickle=True).item()
+    ils, xls, ts = ax["il"], ax["xl"], ax["t"]
+    nil, nxl, nt = len(ils), len(xls), len(ts)
+    hs = np.load(C.WORK / "framework.npz")["horizons"]
+    wells = pd.read_parquet(C.WORK / "wells.parquet")
+    heads = pd.read_csv(C.WORK / "well_heads.csv")
+    S = upscale_wells(wells, heads, ils, xls, ts, hs)
+    kw = np.rint((wells.TWT.values - ts[0]) / C.DT).astype(int)
+    S = S.join(pd.DataFrame({"WELL": wells.WELL.values, "K": kw, "TVDSS": wells.TVDSS.values})
+               .groupby(["WELL", "K"]).TVDSS.mean(), on=["WELL", "K"])
+    cubes = {s: np.load(C.WORK / f"seis_{s}.npy", mmap_mode="r") for s in STACKS}
+    scale = {s: float(np.std(cubes[s][::8, ::8, :])) for s in STACKS}
+    inv = {p: np.load(C.WORK / f"time_INV_{p}.npy", mmap_mode="r") for p in ("AI", "VPVS", "RHO")}
+
+    def inv_feats(i, j, k):
+        """well column (i, j): log inverted AI, VP/VS, RHO, mean of samples k-1..k+1 -> (n, 3)"""
+        kk = np.clip(k[:, None] + np.array([-1, 0, 1])[None], 0, nt - 1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.stack([np.nanmean(np.log(np.asarray(inv[p][i, j])[kk]), 1) for p in ("AI", "VPVS", "RHO")], 1)
+    seis, F, rows = [], [], []
+    for (i, j), g in S.groupby(["I", "J"], sort=False):
+        k = g.K.values + g.TIEK.values
+        seis.append(seismic_features(cubes, scale, i, np.array([j]), k))
+        F.append(inv_feats(i, j, k))
+        rows.append(g)
+    seis, F = np.concatenate(seis), np.concatenate(F)
+    S = pd.concat(rows, ignore_index=True)
+    jz = set(np.unique(S.ZONE[S.FAC7.notna() & S.JIFI]))
+    S.loc[S.FAC7.notna() & ~S.JIFI & ~S.ZONE.isin(jz), "FAC7"] = np.nan
+    zone, r, tbs = S.ZONE.values, S.R.values.astype(np.float32), S.TBS.values.astype(np.float32)
+    trends = {p: Trend(S, p) for p in PROPS}
+    T = np.stack([trends[p](zone, r, tbs, S.X.values, S.Y.values) for p in PROPS], 1)
+    X = build_X(seis, zone, r, tbs, T)
+    CTX = np.hstack([np.eye(NZONE)[zone], r[:, None], tbs[:, None] / 1000.0, T]).astype(np.float32)
+    y = S.FAC7.values
+    okf = np.isfinite(y)
+    jifi = S.JIFI.values.astype(bool)
+    wgt = np.where(jifi, 1.0, DERIVED_WEIGHT)
+    vpvs_med = float(np.exp(np.nanmedian(F[okf, 1])))
+    Zf = np.stack([F[:, 0], ei_log(F, vpvs_med)], 1)
+    okz = okf & np.isfinite(Zf).all(1)
+
+    clf = gbc().fit(X[okf], y[okf].astype(int), sample_weight=wgt[okf])
+    classes = clf.classes_
+    nc = len(classes)
+    ci = {c: n for n, c in enumerate(classes)}
+    hgb = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=40,
+                                         l2_regularization=1.0, random_state=0)
+    hgb.fit(CTX[okf], y[okf].astype(int), sample_weight=wgt[okf])
+    assert list(hgb.classes_) == list(classes)
+    pbar = np.array([wgt[okf & (y == c)].sum() for c in classes]) + 1.0
+    pbar /= pbar.sum()
+    P = np.ones((nc, nc))
+    for _, g in S[okf].groupby("WELL"):
+        g = g.sort_values("K")
+        f, k = g.FAC7.values.astype(int), (g.K + g.TIEK).values
+        for t in range(1, len(g)):
+            if k[t] - k[t - 1] == 1:
+                P[ci[f[t - 1]], ci[f[t]]] += 1
+    P /= P.sum(1, keepdims=True)
+    # tabulated KDE likelihood p(AI, EI30 | class, zone) on a regular grid
+    lo, hi = np.percentile(Zf[okz], 0.5, 0) - 0.05, np.percentile(Zf[okz], 99.5, 0) + 0.05
+    g0, g1 = np.linspace(lo[0], hi[0], KDE_GRID), np.linspace(lo[1], hi[1], KDE_GRID)
+    G0, G1 = np.meshgrid(g0, g1, indexing="ij")
+    pts = np.stack([G0.ravel(), G1.ravel()])
+    LT = np.ones((NZONE, nc, KDE_GRID, KDE_GRID))
+    for zz in range(NZONE):
+        for c in classes:
+            m = okz & (zone == zz) & (y == c)
+            if m.sum() < 10:
+                m = okz & (y == c)
+            if m.sum() >= 10:
+                LT[zz, ci[c]] = gaussian_kde(Zf[m].T, weights=wgt[m])(pts).reshape(KDE_GRID, KDE_GRID) + 1e-12
+    # fluid model p(HC | X, Y, TVDSS, zone) on the sand cells: re-weights only the brine/HC split
+    FX = np.stack([S.X.values / 1000.0, S.Y.values / 1000.0, S.TVDSS.values / 50.0, zone], 1)
+    sw_w = S.SW.values
+    sand_hc = np.isin(y, HC) | ((y == 2) & (sw_w < 0.5))
+    ms = okf & np.isin(y, SAND) & np.isfinite(FX).all(1)
+    fmod = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=20,
+                                          l2_regularization=1.0, random_state=0, categorical_features=[3])
+    fmod.fit(FX[ms], sand_hc[ms].astype(int), sample_weight=wgt[ms])
+    q_hc = float(np.average(sand_hc[ms], weights=wgt[ms]))
+    hcm, brm = np.isin(classes, HC), classes == 8
+    flm = hcm | brm
+    dep = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
+    contacts = oa_contacts(OA_WELLS) if OA_WELLS else {}
+    print(f"fluid model: {ms.sum()} sand cells, HC share {q_hc:.2f}, gamma {FLUID_GAMMA}; O/A contacts: "
+          + (", ".join(f"{w} {v[2]:.0f} m" for w, v in contacts.items()) or "off"), flush=True)
+    fac_zones = set(np.unique(zone[okf]))
+    print(f"classes {list(classes)}, VP/VS median {vpvs_med:.2f}, facies zones {sorted(fac_zones)}", flush=True)
+
+    state = dict(nil=nil, ils=ils, xls=xls, ts=ts, hs=hs, scale=scale, trends=trends, clf=clf, hgb=hgb,
+                 classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, fmod=fmod, q_hc=q_hc,
+                 contacts=contacts,
+                 fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
+                 dump=dump_section is not None)
+    if state["test"]:            # one section, cubes not written (--dump-section: members saved for s15)
+        apply_sections(state, [nil // 2 if dump_section is None else dump_section])
+        return
+    for f in ("FAC7", "FAC4"):
+        if not (C.WORK / f"time_{f}_gbc.npy").exists():       # keep the original s03 classifier facies
+            shutil.copy2(C.WORK / f"time_{f}.npy", C.WORK / f"time_{f}_gbc.npy")
+    np.lib.format.open_memmap(C.WORK / "time_FACP.npy", "w+", np.uint8, (nil, nxl, nt, nc)).flush()
+    np.save(C.WORK / "facp_classes.npy", classes)
+    from faciesgan_export import parallel
+    parallel.run("faciesgan_export.s11_facies_ensemble", state, apply_sections, nil)
+    o7, g7 = (np.load(C.WORK / f, mmap_mode="r") for f in ("time_FAC7.npy", "time_FAC7_gbc.npy"))
+    changed = sum(int((np.asarray(o7[i]) != np.asarray(g7[i])).sum()) for i in range(nil))
+    o4 = np.load(C.WORK / "time_FAC4.npy", mmap_mode="r")
+    print(f"cells changed vs s03 classifier: {changed / (nil * nxl * nt):.1%}")
+    f4all = np.asarray(o4[::4, ::4])
+    print("FAC4 proportions:", {int(k): round(float((f4all == k).mean()), 3) for k in range(4)})
+    print("done")
+
+
+def apply_sections(st, sections):
+    """Ensemble + Markov facies for the given inline sections (writes into the memmaps)."""
+    ils, xls, ts, hs, scale, trends = st["ils"], st["xls"], st["ts"], st["hs"], st["scale"], st["trends"]
+    clf, hgb, classes, pbar, P, LT = st["clf"], st["hgb"], st["classes"], st["pbar"], st["P"], st["LT"]
+    lo, hi, vpvs_med, fmod, q_hc = st["lo"], st["hi"], st["vpvs_med"], st["fmod"], st["q_hc"]
+    fac_zones, hard, test = st["fac_zones"], st["hard"], st["test"]
+    nil, nxl, nt, nc = len(ils), len(xls), len(ts), len(classes)
+    hcm, brm = np.isin(classes, HC), classes == 8
+    flm = hcm | brm
+    cubes = {s: np.load(C.WORK / f"seis_{s}.npy", mmap_mode="r") for s in STACKS}
+    inv = {p: np.load(C.WORK / f"time_INV_{p}.npy", mmap_mode="r") for p in ("AI", "VPVS", "RHO")}
+    dep = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
+    o7 = np.load(C.WORK / "time_FAC7.npy", mmap_mode="r" if test else "r+")
+    if not test:
+        o4 = np.load(C.WORK / "time_FAC4.npy", mmap_mode="r+")
+        op = np.load(C.WORK / "time_FACP.npy", mmap_mode="r+")
+    props = {p: np.load(C.WORK / f"time_{p}.npy", mmap_mode="r") for p in ("VSH", "PHI", "SW")}
+    jj = np.repeat(np.arange(nxl), nt)
+    kk = np.tile(np.arange(nt), nxl)
+    xg, _ = R.ilxl_to_xy(0, xls)
+    for i in sections:
+        oi = i
+        zsec, rsec = zone_coords_cube(ts, hs[:, i, :])
+        zf, rf = zsec.ravel().astype(np.int64), rsec.ravel()
+        tb = (ts[None, :] - hs[0, i, :][:, None]).ravel().astype(np.float32)
+        x = np.repeat(xg, nt)
+        yy = np.full(x.shape, R.ilxl_to_xy(ils[i], 0)[1])
+        Tm = np.stack([trends[p](zf, rf, tb, x, yy) for p in PROPS], 1)
+        Xs = build_X(seismic_features(cubes, scale, i, jj, kk), zf, rf, tb, Tm)
+        pg = clf.predict_proba(Xs)
+        pc = hgb.predict_proba(np.hstack([np.eye(NZONE)[zf], rf[:, None], tb[:, None] / 1000.0, Tm]).astype(np.float32))
+        # inverted properties of the section: (nxl, nt) logs, 3-sample mean
+        lg = {p: np.log(np.clip(np.asarray(inv[p][i], float), 1e-6, None)) for p in ("AI", "VPVS", "RHO")}
+        for p in lg:
+            a = lg[p]
+            m3 = np.copy(a)
+            m3[:, 1:-1] = (a[:, :-2] + a[:, 1:-1] + a[:, 2:]) / 3.0
+            lg[p] = m3.ravel()
+        Fs = np.stack([lg["AI"], lg["VPVS"], lg["RHO"]], 1)
+        Zs = np.stack([Fs[:, 0], ei_log(Fs, vpvs_med)], 1)
+        valid = np.isfinite(Zs).all(1)
+        i0 = np.clip(np.rint((Zs[:, 0] - lo[0]) / (hi[0] - lo[0]) * (KDE_GRID - 1)), 0, KDE_GRID - 1)
+        i1 = np.clip(np.rint((Zs[:, 1] - lo[1]) / (hi[1] - lo[1]) * (KDE_GRID - 1)), 0, KDE_GRID - 1)
+        i0 = np.nan_to_num(i0).astype(int)
+        i1 = np.nan_to_num(i1).astype(int)
+        L = LT[zf[:, None], np.arange(nc)[None], i0[:, None], i1[:, None]]
+        L[~valid] = 1.0
+        pb = (L ** ALPHA) * pc
+        pb /= pb.sum(1, keepdims=True)
+        e = (pg + pb + pc) / 3.0
+        e_mean = e.copy() if test else None
+        xs, ys = R.ilxl_to_xy(np.full(nxl, ils[i]), xls)
+        fx = np.stack([np.repeat(np.asarray(xs, float), nt) / 1000.0, np.repeat(np.asarray(ys, float), nt) / 1000.0,
+                       np.asarray(dep[i], float).ravel() / 50.0, zf.astype(float)], 1)
+        okx = np.isfinite(fx).all(1) & (zf > 0)
+        pf = np.full(len(zf), q_hc)
+        if okx.any():
+            pf[okx] = combine_contact(fmod.predict_proba(fx[okx])[:, 1], st.get("contacts"), fx[okx])
+        pf = np.clip(pf, 0.02, 0.98)
+        tot = e[:, flm].sum(1, keepdims=True)
+        e[:, hcm] *= ((pf / q_hc) ** FLUID_GAMMA)[:, None]
+        e[:, brm] *= (((1 - pf) / (1 - q_hc)) ** FLUID_GAMMA)[:, None]
+        e[:, flm] *= tot / e[:, flm].sum(1, keepdims=True).clip(1e-12)
+        water = zf == 0
+        nofac = ~np.isin(zf, list(fac_zones)) & ~water
+        psi = (e / pbar).reshape(nxl, nt, nc)
+        psi[(water | nofac).reshape(nxl, nt)] = 1.0          # uninformative where facies are not modelled
+        psi /= psi.sum(-1, keepdims=True)
+        # forward-backward along time, all traces of the section at once
+        a = np.empty_like(psi)
+        b = np.ones_like(psi)
+        a[:, 0] = psi[:, 0]
+        for t in range(1, nt):
+            a[:, t] = psi[:, t] * (a[:, t - 1] @ P)
+            a[:, t] /= a[:, t].sum(-1, keepdims=True)
+        for t in range(nt - 2, -1, -1):
+            b[:, t] = (psi[:, t + 1] * b[:, t + 1]) @ P.T
+            b[:, t] /= b[:, t].sum(-1, keepdims=True)
+        post = a * b
+        post /= post.sum(-1, keepdims=True)
+        post = post.reshape(-1, nc)
+        f7 = classes[post.argmax(1)].astype(np.int8)
+        vsh, phi, sw = (np.asarray(props[p][i], float).ravel() for p in ("VSH", "PHI", "SW"))
+        rule = np.where((vsh > 0.45) | (phi < 0.10), 13, np.where(vsh > 0.30, 7, np.where(sw > 0.5, 8, 9)))
+        f7[nofac] = rule[nofac]
+        f7[water] = 13
+        if i in hard:
+            g = hard[i]
+            cell = g.J.values * nt + g.K.values
+            m = np.isfinite(g.FAC7.values)
+            f7[cell[m]] = g.FAC7.values[m].astype(np.int8)
+        force_nonreservoir(f7, zf)
+        f4 = C.facies7_to_4(f7, sw)
+        f4[water] = 0
+        if test and st.get("dump"):
+            # intermediate products of this section for the documentation figures (s15)
+            sh = (nxl, nt, nc)
+            np.savez_compressed(C.WORK / "doc_ensemble_section.npz", i=i, il=ils[i], classes=classes,
+                                pg=pg.reshape(sh).astype(np.float16), pb=pb.reshape(sh).astype(np.float16),
+                                pc=pc.reshape(sh).astype(np.float16), mean=e_mean.reshape(sh).astype(np.float16),
+                                fluid=e.reshape(sh).astype(np.float16), pf=pf.reshape(nxl, nt).astype(np.float16),
+                                post=post.reshape(sh).astype(np.float16), fac7=f7.reshape(nxl, nt),
+                                fac4=f4.reshape(nxl, nt), zone=zf.reshape(nxl, nt).astype(np.int8),
+                                P=P, pbar=pbar, q_hc=q_hc, gamma=FLUID_GAMMA, alpha=ALPHA)
+            print("saved", C.WORK / "doc_ensemble_section.npz", flush=True)
+        if test:
+            res = ~water & ~nofac
+            print(f"test section {i}: changed vs s03 {(f7 != np.asarray(o7[oi]).ravel())[res].mean():.1%} of modelled "
+                  f"cells; FAC4 {dict(zip(*np.unique(f4[res], return_counts=True)))}; s03 FAC4 "
+                  f"{dict(zip(*np.unique(C.facies7_to_4(np.asarray(o7[oi]).ravel(), sw)[res], return_counts=True)))}")
+            return
+        o7[i] = f7.reshape(nxl, nt)
+        o4[i] = f4.reshape(nxl, nt)
+        op[i] = np.rint(post * 255).astype(np.uint8).reshape(nxl, nt, nc)
+        if i % 20 == 0:
+            print(f"section {i}/{nil}", flush=True)
+    for arr in (o7, o4, op):
+        arr.flush()
+
+
+if __name__ == "__main__":
+    import sys
+    if "--worker" in sys.argv:
+        from faciesgan_export import parallel
+        parallel.worker_main("faciesgan_export.s11_facies_ensemble", apply_sections)
+    else:
+        ds = int(sys.argv[sys.argv.index("--dump-section") + 1]) if "--dump-section" in sys.argv else None
+        main(test="--test" in sys.argv, dump_section=ds)

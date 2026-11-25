@@ -1,0 +1,20 @@
+            Well Data Export    
+Project             :  RO_HRQ3
+Cartographic System :  <GBDI-UORIO-PROJ> SIRGAS2000-UTM-MC39
+Depth Mode          :  MD
+Depth Unit          :  International meters
+Distance Unit       :  meters
+Format File         :  /apps/LandMark/OW5000/OpenWorks/OW_SYS_DATA/owioformats/wlx/TD_Prof_all.wlx
+Date                :  Fri Mar 27 14:47:52 2015
+
+
+TDP1       742810242000              
+TDP2
+TDP3            SYN_KPSDM14_HRQ3_9RO15D_         0.0000      
+TDP4         TWT            MDKB           TVDMSL 
+TDP5        0.0000         24.0000          0.0000
+TDP5     2455.0000       1859.0000       1835.0000
+TDP5     3428.5630       2800.2000       2774.6504
+TDP5     3766.3369       3431.3445       3187.7588
+TDP5     3921.2595       4083.5413       3395.6846
+TDP5     3973.0066       4325.2163       3476.7605

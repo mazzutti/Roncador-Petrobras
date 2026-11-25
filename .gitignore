@@ -1,0 +1,38 @@
+# Python / tools
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+*~
+
+# Too large for GitHub (kept on the project disk / network share)
+__SEGY2/
+ProjetoPetrel/
+*.sgy
+*.segy
+faciesgan_data/cubes/
+faciesgan_data/segy/
+faciesgan_data/segy_twt/
+faciesgan_data/vtk/
+faciesgan_data/phi.npz
+faciesgan_data/rho.npz
+faciesgan_data/sw.npz
+faciesgan_data/vp.npz
+faciesgan_data/vs.npz
+faciesgan_data/vsh.npz
+faciesgan_data/seismic*.npz
+faciesgan_data/plots/facies_3d_teste.html
+
+# Intermediate products (rebuilt by the pipeline); only the well inputs are versioned
+faciesgan_work/*
+!faciesgan_work/roncador_wells/
+
+# Horizon cache (rebuilt from the CPS-3 grids)
+horizontes/_cache/
+
+# Petrel bridge build output
+petrel_bridge/bin/
+petrel_bridge/obj/
+
+# Misc
+___All_Errors.txt

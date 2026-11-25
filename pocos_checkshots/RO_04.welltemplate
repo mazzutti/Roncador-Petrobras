@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?><WellView_Template>
+    <TimeStamp Time="1475860254519"/>
+    <ZType zStick="4"/>
+    <ZType2 zStick2="3"/>
+    <MultiWellView DisplayMode="false" SelectedTab="0"/>
+    <Well FreezeTrackTitleHeight="false" LeftDepthPanelWidthPoints="144" MinimiseDepthPanel="false" MinimiseRightDepthPanel="false" RightDepthPanelWidthPoints="57" SplitPosition="68" TickSpacing="2" bindMultiWellsHorizontally="false" bindMultiWellsVertically="false" displayActiveMarkers="true" displayActiveWIs="true" displayAllMarkers="false" displayAllWIs="false" displayWIsFromList="false" isMultiWellPanel="false" selectedWIListID="0">
+        <DepthPanel flipAxis="false" showDepthLabel="false" textColorColorAlpha="255" textColorColorBlue="0" textColorColorGreen="0" textColorColorRed="0" textSize="12" textStyle="0" useGlobalFont="false"/>
+        <Track ColorAlpha="255" ColorBlue="255" ColorGreen="255" ColorRed="255" TrackSpecialization="DEFAULT" TrackTitle="GR" TrackType="3" Width="1" XGrid="true" XTicks="5" YGrid="true">
+            <Title/>
+        </Track>
+        <Track ColorAlpha="255" ColorBlue="255" ColorGreen="255" ColorRed="255" TrackSpecialization="DEFAULT" TrackTitle="Volume" TrackType="26" Width="1" XGrid="true" XTicks="5" YGrid="true">
+            <Title/>
+        </Track>
+        <Track ColorAlpha="255" ColorBlue="255" ColorGreen="255" ColorRed="255" TrackSpecialization="DEFAULT" TrackTitle="Por_Sat" TrackType="25" Width="1" XGrid="true" XTicks="5" YGrid="true">
+            <Title/>
+        </Track>
+        <Track ColorAlpha="255" ColorBlue="255" ColorGreen="255" ColorRed="255" TrackSpecialization="DEFAULT" TrackTitle="Vp" TrackType="1" Width="1" XGrid="true" XTicks="5" YGrid="true">
+            <Title/>
+        </Track>
+        <Track ColorAlpha="255" ColorBlue="255" ColorGreen="255" ColorRed="255" TrackSpecialization="DEFAULT" TrackTitle="Vs" TrackType="2" Width="1" XGrid="true" XTicks="5" YGrid="true">
+            <Title/>
+        </Track>
+        <Track ColorAlpha="255" ColorBlue="255" ColorGreen="255" ColorRed="255" TrackSpecialization="DEFAULT" TrackTitle="Rho" TrackType="4" Width="1" XGrid="true" XTicks="5" YGrid="true">
+            <Title/>
+        </Track>
+        <Track ColorAlpha="255" ColorBlue="255" ColorGreen="255" ColorRed="255" TrackSpecialization="DEFAULT" TrackTitle="Facies" TrackType="40" Width="1" XGrid="true" XTicks="5" YGrid="true">
+            <Title/>
+        </Track>
+    </Well>
+</WellView_Template>

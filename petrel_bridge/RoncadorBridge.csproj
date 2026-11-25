@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Ocean for Petrel 2022 bridge, executed inside Petrel via:  Petrel.exe -exec <dll> RoncadorBridge.Bridge.Run -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>Library</OutputType>
+    <AssemblyName>RoncadorBridge</AssemblyName>
+    <RootNamespace>RoncadorBridge</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <PetrelDir Condition="'$(PetrelDir)' == ''">C:\Program Files\Schlumberger\Petrel 2022</PetrelDir>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Slb.Ocean.Core"><HintPath>$(PetrelDir)\Public\Slb.Ocean.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Slb.Ocean.Basics"><HintPath>$(PetrelDir)\Public\Slb.Ocean.Basics.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Slb.Ocean.Geometry"><HintPath>$(PetrelDir)\Public\Slb.Ocean.Geometry.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Slb.Ocean.Petrel"><HintPath>$(PetrelDir)\Public\Slb.Ocean.Petrel.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Slb.Ocean.Petrel.Seismic"><HintPath>$(PetrelDir)\Public\Slb.Ocean.Petrel.Seismic.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Slb.Ocean.Petrel.Modeling"><HintPath>$(PetrelDir)\Public\Slb.Ocean.Petrel.Modeling.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Slb.Ocean.Units"><HintPath>$(PetrelDir)\Public\Slb.Ocean.Units.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,6 @@
+Horizon Markers created by RokDoc 6.2.2.19 on May 23, 2017 9:55:10 PM
+Depth Units : m
+Time Units : ms
+
+Horizon             Well Name           MD                  TVDkb               TWT                 TVDss               X                   Y                   Horizon             Well Name           MD                  TVDkb               TWT                 TVDss               X                   Y                   
+Res_temp_Sal_b      RO_64D              4441.0              4412.60441          4164.09632          4388.604            419638.30516680446  7571472.423845641   

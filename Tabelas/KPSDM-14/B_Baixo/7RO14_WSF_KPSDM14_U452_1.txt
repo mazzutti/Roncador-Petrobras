@@ -1,0 +1,26 @@
+            Well Data Export    
+Project             :  RO_U452_IP
+Cartographic System :  <GBDI-UORIO-PROJ> SIRGAS2000-UTM-MC39
+Depth Mode          :  MD
+Depth Unit          :  International meters
+Distance Unit       :  meters
+Format File         :  /apps/LandMark/OW5000/OpenWorks/OW_SYS_DATA/owioformats/wlx/TD_Prof_all.wlx
+Date                :  Fri Mar 27 14:49:24 2015
+
+
+TDP1       742810241500              
+TDP2
+TDP3            WSF_KPSDM14_U452_RO14_1          0.0000      
+TDP4         TWT            MDKB           TVDMSL 
+TDP5        0.0000         24.0000          0.0000
+TDP5     2491.0000       1875.0000       1851.0000
+TDP5     3498.0000       2885.0000       2861.0000
+TDP5     3637.3882       3058.0000       3034.0000
+TDP5     3707.8047       3151.3999       3127.3999
+TDP5     3761.3879       3217.9714       3193.9714
+TDP5     3802.2354       3265.3999       3241.3999
+TDP5     3828.4260       3299.5864       3275.5864
+TDP5     3861.3711       3344.5999       3320.5999
+TDP5     3903.3381       3396.7998       3372.7998
+TDP5     4002.4814       3533.9998       3509.9998
+TDP5     4060.2063       3619.7998       3595.7998
