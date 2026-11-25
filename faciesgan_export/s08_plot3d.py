@@ -165,8 +165,11 @@ def horizon_blobs(il_d, xl_d, ils_full, xls_full):
             r = np.arange(len(jj))
             z[a] = col[r, k0[a]] * (1 - fr[a]) + col[r, k0[a] + 1] * fr[a]
         z[~ok] = np.nan
-        q = np.where(np.isfinite(z), np.clip(np.rint(z * 10), 1, 65535), 0).astype("<u2")
-        blobs[name] = pack(q)
+        # half-metre units (0 = undefined), difference along each row (mod 65536): compresses ~5x better
+        q = np.where(np.isfinite(z), np.clip(np.rint(z * 2), 1, 65535), 0).astype(np.int64)
+        d = q.copy()
+        d[:, 1:] = (q[:, 1:] - q[:, :-1]) % 65536
+        blobs[name] = pack(d.astype("<u2"))
         meta.append(dict(name=name, color=HZ_COLORS[n % len(HZ_COLORS)],
                          framework=name in C.FRAMEWORK, zmin=float(np.nanmin(z)), zmax=float(np.nanmax(z))))
         print(f"  horizon {name}: TVDSS {np.nanmin(z):.0f}-{np.nanmax(z):.0f} m", flush=True)
@@ -293,7 +296,9 @@ def main():
     water_f = read_decimated(C.OUT / "cubes" / "vs.npy", slf) <= 0.0
     print("facies cubes", water_f.shape, flush=True)
     pmeta, pblobs = property_blobs(sl, water, slf, water_f)
-    hmeta, hblobs = horizon_blobs(il_d, xl_d, il, xl)
+    il_h, xl_h = il[::a.fdi], xl[::a.fdj]                 # horizons on the facies grid
+    x_h, y_h = xs[::a.fdj], ys[::a.fdi]
+    hmeta, hblobs = horizon_blobs(il_h, xl_h, il, xl)
     wtr, wmeta = well_traces(zg, a.well_radius / 1000.0)
     wcomp = well_compare(zg)
 
@@ -301,9 +306,8 @@ def main():
     plane = dict(x=[[0]], y=[[0]], z=[[0]], surfacecolor=[[0]], showscale=False, hoverinfo="skip",
                  lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0))
     traces = [go.Surface(name=n, **plane) for n in ("inline", "crossline", "profundidade")]
-    XH, YH = np.meshgrid(x_d, y_d)
     for h in hmeta:
-        traces.append(go.Surface(x=XH, y=YH, z=np.zeros_like(XH), surfacecolor=np.zeros_like(XH), visible=False,
+        traces.append(go.Surface(x=[[0]], y=[[0]], z=[[0]], surfacecolor=[[0]], visible=False,   # grid built in the browser
                                  colorscale=[[0, h["color"]], [1, h["color"]]], showscale=False, opacity=0.7,
                                  name=h["name"], hovertemplate=h["name"] + "<br>TVDss %{customdata:.0f} m<extra></extra>",
                                  lighting=dict(ambient=0.8, diffuse=0.4, specular=0.05)))
@@ -324,14 +328,12 @@ def main():
                    aspectmode="manual", aspectratio=dict(**ar, z=2.0 * zrange / float(np.ptp(ys))),
                    camera=dict(eye=dict(x=a.zoom * 1.6, y=a.zoom * -1.6, z=a.zoom * 0.55),
                                center=dict(x=0, y=0, z=-0.07)), uirevision="keep"))
-    meta = dict(title=a.title, ni=len(il_d), nj=len(xl_d), nk=len(z_d), il=il_d.tolist(), xl=xl_d.tolist(),
-                il_petrel=[int(C.PETREL_IL0 + (C.PETREL_IL_REF - v)) for v in il_d],
-                xl_petrel=[int(C.PETREL_XL0 + (v - C.PETREL_XL_REF)) for v in xl_d],
-                x=x_d.round(5).tolist(), y=y_d.round(5).tolist(), z=z_d.tolist(), props=pmeta, horizons=hmeta,
+    meta = dict(title=a.title, ni=len(il_h), nj=len(xl_h), nk=len(z_d),          # ni/nj/x/y: horizon grid
+                x=x_h.round(5).tolist(), y=y_h.round(5).tolist(), props=pmeta, horizons=hmeta,
                 nonres_color=F4[0][1], interval=list(C.RESERVOIR_INTERVAL),
                 logs=[dict(key=k, label=l) for k, _, l in LOGS],
                 wells=wmeta, aspect=dict(**ar, zunit=zrange / float(np.ptp(ys))),
-                d0=[a.di, a.dj, a.dk], gx=xs.round(5).tolist(), gy=ys.round(5).tolist(), gz=zg.tolist(),
+                d0=[a.fdi, a.fdj, a.dk], gx=xs.round(5).tolist(), gy=ys.round(5).tolist(), gz=zg.tolist(),
                 gil=il.tolist(), gxl=xl.tolist(),
                 petrel=[C.PETREL_IL0, C.PETREL_IL_REF, C.PETREL_XL0, C.PETREL_XL_REF],
                 note=f"Fácies a cada {a.fdi} inlines, {a.fdj} crosslines e {a.fdk * zax['step']:.0f} m; demais "
@@ -415,6 +417,8 @@ select { padding:4px; font:inherit; }
     <div class="row"><div class="lab"><span>Crossline</span><span class="val" id="v1"></span></div><input type="range" id="s1"></div>
     <label><input type="checkbox" id="on2" checked> Fatia em profundidade</label>
     <div class="row"><div class="lab"><span>TVDss</span><span class="val" id="v2"></span></div><input type="range" id="s2"></div>
+    <div class="row"><div class="lab"><span>Suavizar planos (só a exibição)</span></div>
+      <select id="smooth"><option value="0">nenhuma</option><option value="1" selected>leve (3×3 células)</option><option value="2">forte (5×5 células)</option></select></div>
     <label><input type="checkbox" id="water" checked> Mostrar coluna d'água <span class="note" style="margin:0">(fácies)</span></label>
     <div class="row"><div class="lab"><span>Opacidade dos planos</span><span class="val" id="vop"></span></div><input type="range" id="op" min="10" max="100" step="5" value="80"></div>
   </details>
@@ -479,7 +483,14 @@ async function propData(key) {
   return cache['p' + key];
 }
 async function hzData(name) {
-  if (!cache['h' + name]) { const u8 = await inflate(HBLOBS[name]); cache['h' + name] = new Uint16Array(u8.buffer); }
+  if (!cache['h' + name]) {
+    const u8 = await inflate(HBLOBS[name]), d = new Uint16Array(u8.buffer), q = new Uint32Array(d.length);
+    for (let r = 0; r < d.length; r += NJ) {        // undo the row differences; half metres -> decimetres
+      let acc = 0;
+      for (let c = 0; c < NJ; c++) { acc = (acc + d[r + c]) & 65535; q[r + c] = acc * 5; }
+    }
+    cache['h' + name] = q;
+  }
   return cache['h' + name];
 }
 const NI = META.ni, NJ = META.nj, NK = META.nk;          // coarse grid of the horizons
@@ -612,41 +623,59 @@ function value(q) {           // code -> value shown (null = empty)
   }
   return q === 255 ? null : prop.lo + q / 254 * (prop.hi - prop.lo);
 }
+let smooth = 1;                // display smoothing of the planes: 0 none, 1 = 3x3, 2 = 5x5 cells
+function modeFilter(Q, R, Cn, rad, ncls, keep) {   // categorical: most frequent class in the window
+  const out = new Uint8Array(Q.length), cnt = new Int32Array(ncls + 1);
+  for (let r = 0; r < R; r++) for (let c = 0; c < Cn; c++) {
+    const q0 = Q[r * Cn + c];
+    if (q0 === keep) { out[r * Cn + c] = q0; continue; }
+    cnt.fill(0);
+    for (let a = Math.max(0, r - rad); a <= Math.min(R - 1, r + rad); a++)
+      for (let b = Math.max(0, c - rad); b <= Math.min(Cn - 1, c + rad); b++) { const q = Q[a * Cn + b]; if (q !== keep && q <= ncls) cnt[q]++; }
+    let best = q0;
+    for (let k = 0; k <= ncls; k++) if (cnt[k] > cnt[best]) best = k;
+    out[r * Cn + c] = best;
+  }
+  return out;
+}
+function meanFilter(Q, R, Cn, rad) {               // continuous codes 0..254 (255 = empty, kept)
+  const out = new Uint8Array(Q.length);
+  for (let r = 0; r < R; r++) for (let c = 0; c < Cn; c++) {
+    const q0 = Q[r * Cn + c];
+    if (q0 === 255) { out[r * Cn + c] = 255; continue; }
+    let s = 0, n = 0;
+    for (let a = Math.max(0, r - rad); a <= Math.min(R - 1, r + rad); a++)
+      for (let b = Math.max(0, c - rad); b <= Math.min(Cn - 1, c + rad); b++) { const q = Q[a * Cn + b]; if (q !== 255) { s += q; n++; } }
+    out[r * Cn + c] = Math.round(s / n);
+  }
+  return out;
+}
 function sliceArrays(axis, idxFull) {
-  const X = [], Y = [], Z = [], S = [];
-  const [di, dj, dk] = prop.d, [ni, nj, nk] = prop.n, NJp = nj, NKp = nk;
-  const xs = j => META.gx[j * dj], ys = i => META.gy[i * di], zs = k => -META.gz[k * dk];
+  const [di, dj, dk] = prop.d, [ni, nj, nk] = prop.n;
   const [pi, pj, pk] = pidx(axis === 0 ? idxFull : 0, axis === 1 ? idxFull : 0, axis === 2 ? idxFull : 0);
+  let R, Cn, get, xf, yf, zf;
   if (axis === 0) {           // inline: rows = depth, cols = crossline
-    const yv = META.gy[idxFull];
-    for (let k = 0; k < nk; k++) {
-      const x = [], y = [], z = [], s = [], ze = zs(k);
-      for (let j = 0; j < nj; j++) {
-        const v = value(data[(pi * NJp + j) * NKp + k]);
-        x.push(xs(j)); y.push(yv); z.push(v === null ? null : ze); s.push(v);
-      }
-      X.push(x); Y.push(y); Z.push(z); S.push(s);
-    }
+    R = nk; Cn = nj; get = (r, c) => data[(pi * nj + c) * nk + r];
+    xf = (r, c) => META.gx[c * dj]; yf = () => META.gy[idxFull]; zf = r => -META.gz[r * dk];
   } else if (axis === 1) {    // crossline: rows = depth, cols = inline
-    const xv = META.gx[idxFull];
-    for (let k = 0; k < nk; k++) {
-      const x = [], y = [], z = [], s = [], ze = zs(k);
-      for (let i = 0; i < ni; i++) {
-        const v = value(data[(i * NJp + pj) * NKp + k]);
-        x.push(xv); y.push(ys(i)); z.push(v === null ? null : ze); s.push(v);
-      }
-      X.push(x); Y.push(y); Z.push(z); S.push(s);
-    }
+    R = nk; Cn = ni; get = (r, c) => data[(c * nj + pj) * nk + r];
+    xf = () => META.gx[idxFull]; yf = (r, c) => META.gy[c * di]; zf = r => -META.gz[r * dk];
   } else {                    // depth slice: rows = inline, cols = crossline
-    const ze = -META.gz[idxFull];
-    for (let i = 0; i < ni; i++) {
-      const x = [], y = [], z = [], s = [];
-      for (let j = 0; j < nj; j++) {
-        const v = value(data[(i * NJp + j) * NKp + pk]);
-        x.push(xs(j)); y.push(ys(i)); z.push(v === null ? null : ze); s.push(v);
-      }
-      X.push(x); Y.push(y); Z.push(z); S.push(s);
+    R = ni; Cn = nj; get = (r, c) => data[(r * nj + c) * nk + pk];
+    xf = (r, c) => META.gx[c * dj]; yf = r => META.gy[r * di]; zf = () => -META.gz[idxFull];
+  }
+  let Q = new Uint8Array(R * Cn);
+  for (let r = 0; r < R; r++) for (let c = 0; c < Cn; c++) Q[r * Cn + c] = get(r, c);
+  if (smooth) Q = prop.kind === 'num' ? meanFilter(Q, R, Cn, smooth)
+                                      : modeFilter(Q, R, Cn, smooth, prop.colors.length - 2, prop.colors.length - 1);
+  const X = [], Y = [], Z = [], S = [];
+  for (let r = 0; r < R; r++) {
+    const x = [], y = [], z = [], s = [], ze = zf(r);
+    for (let c = 0; c < Cn; c++) {
+      const v = value(Q[r * Cn + c]);
+      x.push(xf(r, c)); y.push(yf(r, c)); z.push(v === null ? null : ze); s.push(v);
     }
+    X.push(x); Y.push(y); Z.push(z); S.push(s);
   }
   return { X, Y, Z, S };
 }
@@ -708,6 +737,7 @@ async function setProp(key) {
   if (hzColor === 'prop') refreshHz();
 }
 let hzMode = 'lines', hzColor = 'fixed', hzOff = 0;
+let HXY = null;               // x / y grid of the horizon surfaces (shared)
 async function loadHz(h) {
   if (h.q) return;
   h.q = await hzData(h.name);
@@ -738,7 +768,8 @@ function drawHzSurface(h) {
     Z.push(z); CD.push(cd); SC.push(sc);
   }
   const st = hzStyle(h);
-  Plotly.restyle(gd, { z: [Z], customdata: [CD], surfacecolor: [SC], colorscale: [st.colorscale], cmin: [st.cmin],
+  if (!HXY) { HXY = { X: [], Y: [] }; for (let i = 0; i < NI; i++) { HXY.X.push(META.x.slice()); HXY.Y.push(new Array(NJ).fill(META.y[i])); } }
+  Plotly.restyle(gd, { x: [HXY.X], y: [HXY.Y], z: [Z], customdata: [CD], surfacecolor: [SC], colorscale: [st.colorscale], cmin: [st.cmin],
     cmax: [st.cmax], reversescale: [!!st.reversescale] }, [h.trace]);
 }
 function hzLine(h, axis) {    // intersection of the horizon with the inline (axis 0) or crossline (axis 1) plane
@@ -901,6 +932,7 @@ async function showWell(name) {
   $('nr').onchange = e => setNonres(e.target.value);
   $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); };
   $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
+  $('smooth').onchange = e => { smooth = +e.target.value; [0, 1, 2].forEach(drawPlane); };
   const setShift = v => {         // slider value: positive = up; hzOff: positive = deeper
     v = Math.max(-300, Math.min(300, v)); $('hzoff').value = v; hzOff = -v;
     $('vhzoff').textContent = v === 0 ? '0 m' : (v > 0 ? `${v} m acima` : `${-v} m abaixo`);
