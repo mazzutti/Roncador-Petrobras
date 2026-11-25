@@ -21,7 +21,7 @@ faciesgan_data/vp.npz
 faciesgan_data/vs.npz
 faciesgan_data/vsh.npz
 faciesgan_data/seismic*.npz
-faciesgan_data/plots/facies_3d_teste.html
+faciesgan_data/plots/facies_3d_teste*.html
 
 # Intermediate products (rebuilt by the pipeline); only the well inputs are versioned
 faciesgan_work/*
