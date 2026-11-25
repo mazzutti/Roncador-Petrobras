@@ -373,6 +373,15 @@ select { padding:4px; font:inherit; }
 #wells label { margin:2px 0; break-inside:avoid; }
 .hz-sw { width:12px; height:12px; border-radius:2px; flex:none; }
 .pick { cursor:pointer; } .pick:hover { outline:2px solid var(--accent); outline-offset:1px; }
+#cpop { display:none; position:fixed; z-index:20; background:var(--panel); border:1px solid var(--line); border-radius:8px;
+  box-shadow:0 6px 24px #0003; padding:10px; width:212px; }
+.cp-grid { display:grid; grid-template-columns:repeat(8, 1fr); gap:4px; }
+.cp-sw { width:20px; height:20px; border:1px solid #0003; border-radius:3px; cursor:pointer; padding:0; }
+.cp-sw:hover { outline:2px solid var(--accent); outline-offset:1px; }
+.cp-row { display:flex; gap:6px; margin-top:8px; align-items:center; }
+#cp-native { width:34px; height:26px; padding:0; border:1px solid var(--line); border-radius:4px; background:none; cursor:pointer; }
+#cp-hex { flex:1; min-width:0; font:12px ui-monospace, monospace; padding:4px; border:1px solid var(--line); border-radius:4px; }
+#cp-ok { font:inherit; font-size:12px; padding:4px 8px; border:1px solid var(--line); background:#fff; border-radius:4px; cursor:pointer; }
 @media (max-width:760px) { #app { flex-direction:column; height:auto; } #panel { width:100%; border-right:none; border-bottom:1px solid var(--line); } #plot { height:80vh; } }
 </style>
 <script>%%PLOTLY%%</script>
@@ -478,19 +487,42 @@ function loadColors() {
     if (s.wellNR) wellNR = s.wellNR;
   } catch (e) { /* ignore */ }
 }
-const picker = Object.assign(document.createElement('input'), { type: 'color' });
-picker.style.cssText = 'position:fixed;left:0;top:0;width:14px;height:14px;opacity:0;pointer-events:none;border:0;padding:0';
-document.body.appendChild(picker);
-let pickAt = null;            // swatch clicked: the native colour dialog opens next to the input, so move it there
+// in-page colour popover (the native dialog alone opens at unpredictable places)
+const PRESETS = ['#4d4d4d', '#8c8c8c', '#d9d9d9', '#ffffff', '#000000', '#e6194b', '#f58231', '#ffe119',
+  '#bfef45', '#3cb44b', '#42d4f4', '#4363d8', '#911eb4', '#f032e6', '#a9a9a9', '#800000',
+  '#9a6324', '#808000', '#469990', '#000075', '#fabed4', '#ffd8b1', '#fffac8', '#aaffc3'];
+const pop = document.createElement('div');
+pop.id = 'cpop';
+pop.innerHTML = `<div class="cp-grid">${PRESETS.map(c => `<button type="button" class="cp-sw" data-c="${c}" title="${c}" style="background:${c}"></button>`).join('')}</div>
+  <div class="cp-row"><input type="color" id="cp-native" title="mais cores"><input type="text" id="cp-hex" maxlength="7" spellcheck="false"><button type="button" id="cp-ok">OK</button></div>`;
+document.body.appendChild(pop);
+let popCb = null;
+function closePop() { pop.style.display = 'none'; popCb = null; }
+function applyPop(c) {
+  if (!/^#[0-9a-f]{6}$/i.test(c)) return;
+  $('cp-hex').value = c; $('cp-native').value = c;
+  if (popCb) popCb(c.toLowerCase());
+}
+pop.addEventListener('click', e => {
+  const b = e.target.closest('.cp-sw');
+  if (b) { applyPop(b.dataset.c); closePop(); }
+});
+$('cp-native').addEventListener('input', e => { $('cp-hex').value = e.target.value; });
+$('cp-native').addEventListener('change', e => applyPop(e.target.value));
+$('cp-ok').addEventListener('click', () => { applyPop($('cp-hex').value.trim()); closePop(); });
+$('cp-hex').addEventListener('keydown', e => { if (e.key === 'Enter') { applyPop(e.target.value.trim()); closePop(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
+let pickAt = null;
 function pickColor(initial, cb) {
-  if (pickAt) {
-    const r = pickAt.getBoundingClientRect();
-    picker.style.left = Math.min(Math.max(r.left, 0), window.innerWidth - 20) + 'px';
-    picker.style.top = Math.min(Math.max(r.top, 0), window.innerHeight - 20) + 'px';
-  }
-  picker.value = /^#[0-9a-f]{6}$/i.test(initial) ? initial : '#888888';
-  picker.oninput = picker.onchange = () => cb(picker.value);
-  picker.click();
+  const c = /^#[0-9a-f]{6}$/i.test(initial) ? initial : '#888888';
+  $('cp-hex').value = c; $('cp-native').value = c;
+  popCb = cb;
+  pop.style.display = 'block';
+  const r = (pickAt || document.body).getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  let x = r.right + 8, y = r.top - 4;
+  if (x + w > window.innerWidth - 8) x = Math.max(8, r.left - w - 8);
+  if (y + h > window.innerHeight - 8) y = Math.max(8, window.innerHeight - h - 8);
+  pop.style.left = x + 'px'; pop.style.top = y + 'px';
 }
 function wellNRColor() {
   if (wellNR) return wellNR;
@@ -528,7 +560,7 @@ function onPick(el) {
 }
 document.addEventListener('click', e => {
   const el = e.target.closest('.pick');
-  if (!el) return;
+  if (!el) { if (pop.style.display === 'block' && !pop.contains(e.target)) closePop(); return; }
   e.preventDefault(); e.stopPropagation();          // do not toggle the horizon checkbox of the label
   pickAt = el;
   onPick(el);
