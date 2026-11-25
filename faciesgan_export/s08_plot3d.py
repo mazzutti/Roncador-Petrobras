@@ -105,11 +105,10 @@ def property_blobs(sl, water, slf=None, water_f=None):
     for key, label, kind, cs in PROPS:
         cat = kind.startswith("cat")
         s_, wm = (slf, water_f) if (cat and slf is not None) else (sl, water)
-        f = C.OUT / "cubes" / f"{key}.npy"
-        if not f.exists():
+        a = read_cube(key, s_)
+        if a is None:
             print("  skip", key)
             continue
-        a = read_decimated(f, s_)
         if kind == "cat4":
             q = np.clip(a, 0, 3).astype(np.uint8)
             q[wm] = 4
@@ -157,14 +156,17 @@ def horizon_blobs(il_d, xl_d, ils_full, xls_full):
             continue
         kf = (t - ts[0]) / (ts[1] - ts[0])
         ok = np.isfinite(kf) & (kf >= 0) & (kf <= len(ts) - 1)
-        k0 = np.clip(np.floor(np.nan_to_num(kf)).astype(int), 0, len(ts) - 2)
-        fr = np.nan_to_num(kf) - k0
-        z = np.full(t.shape, np.nan, np.float32)
-        for a, i in enumerate(ii):
-            col = np.asarray(dep[i][jj])                   # (nj, nt)
-            r = np.arange(len(jj))
-            z[a] = col[r, k0[a]] * (1 - fr[a]) + col[r, k0[a] + 1] * fr[a]
-        z[~ok] = np.nan
+        if DOM["name"] == "twt":
+            z = np.where(ok, t, np.nan).astype(np.float32)
+        else:
+            k0 = np.clip(np.floor(np.nan_to_num(kf)).astype(int), 0, len(ts) - 2)
+            fr = np.nan_to_num(kf) - k0
+            z = np.full(t.shape, np.nan, np.float32)
+            for a, i in enumerate(ii):
+                col = np.asarray(dep[i][jj])                   # (nj, nt)
+                r = np.arange(len(jj))
+                z[a] = col[r, k0[a]] * (1 - fr[a]) + col[r, k0[a] + 1] * fr[a]
+            z[~ok] = np.nan
         # half-metre units (0 = undefined), difference along each row (mod 65536): compresses ~5x better
         q = np.where(np.isfinite(z), np.clip(np.rint(z * 2), 1, 65535), 0).astype(np.int64)
         d = q.copy()
@@ -172,7 +174,7 @@ def horizon_blobs(il_d, xl_d, ils_full, xls_full):
         blobs[name] = pack(d.astype("<u2"))
         meta.append(dict(name=name, color=HZ_COLORS[n % len(HZ_COLORS)],
                          framework=name in C.FRAMEWORK, zmin=float(np.nanmin(z)), zmax=float(np.nanmax(z))))
-        print(f"  horizon {name}: TVDSS {np.nanmin(z):.0f}-{np.nanmax(z):.0f} m", flush=True)
+        print(f"  horizon {name}: {DOM['zlabel']} {np.nanmin(z):.0f}-{np.nanmax(z):.0f} {DOM['zunit']}", flush=True)
     return meta, blobs
 
 
@@ -180,9 +182,12 @@ def well_traces(zg, r_km):
     """Per well inside the grid: trajectory line, facies cylinders (one mesh), name label."""
     wells = pd.read_parquet(C.WORK / "wells.parquet")
     heads = pd.read_csv(C.WORK / "well_heads.csv")
+    zc, ZL, ZU = DOM["zcol"], DOM["zlabel"], DOM["zunit"]
+    if zc == "TWT":
+        wells = wells[np.isfinite(wells.TWT)].assign(TWT=wells.TWT + wells.WELL.map(tie_shifts()).fillna(0.0))
     traces, wmeta = [], []
     for _, h in heads.sort_values("well").iterrows():
-        w = wells[wells.WELL == h.well].sort_values("TVDSS")
+        w = wells[wells.WELL == h.well].sort_values(zc)
         if w.empty or ("inside" in heads and not h.inside):
             continue
         x, y = h.x / 1000.0, h.y / 1000.0
@@ -190,7 +195,7 @@ def well_traces(zg, r_km):
         if h.get("trajectory", False):
             px = np.concatenate([[x, pth.X.values[0] / 1000.0], pth.X.values / 1000.0, [pth.X.values[-1] / 1000.0]])
             py = np.concatenate([[y, pth.Y.values[0] / 1000.0], pth.Y.values / 1000.0, [pth.Y.values[-1] / 1000.0]])
-            pz = np.concatenate([[-zg[0] + 120, -zg[0]], -pth.TVDSS.values, [-zg[-1]]])
+            pz = np.concatenate([[-zg[0] + 120, -zg[0]], -pth[zc].values, [-zg[-1]]])
         else:
             px, py, pz = [x, x], [y, y], [-zg[0] + 120, -zg[-1]]
         src = "Ji-Fi" if h.get("facies", "") == "jifi" else "derivada dos perfis"
@@ -199,12 +204,12 @@ def well_traces(zg, r_km):
                                    hoverinfo="text", text=h.well, showlegend=False, name=h.well))
         f4 = C.facies7_to_4(w.FAC7.fillna(-1).values, w.SW.values)
         ok = f4 >= 0
-        zw, xw, yw = w.TVDSS.values[ok], w.X.values[ok] / 1000.0, w.Y.values[ok] / 1000.0
+        zw, xw, yw = w[zc].values[ok], w.X.values[ok] / 1000.0, w.Y.values[ok] / 1000.0
         acc = dict(x=[], y=[], z=[], i=[], j=[], k=[], t=[], fc=[])
         for z0, z1, code in facies_intervals(zw, f4[ok]):
             m_ = (zw >= z0) & (zw <= z1)
             add_cylinder(acc, float(xw[m_].mean()), float(yw[m_].mean()), -z1, -z0, r_km,
-                         f"{h.well} ({src})<br>{F4[code][0]}<br>TVDss {z0:.0f}–{z1:.0f} m", F4[code][1])
+                         f"{h.well} ({src})<br>{F4[code][0]}<br>{ZL} {z0:.0f}–{z1:.0f} {ZU}", F4[code][1])
         m4 = m7 = None
         if acc["x"]:
             m4 = len(traces)
@@ -216,12 +221,12 @@ def well_traces(zg, r_km):
         # the same well in the 7 Ji-Fi classes (shown when FAC7 is the plane property)
         f7 = w.FAC7.values
         ok7 = np.isin(f7, F7_CODES)
-        z7, x7, y7 = w.TVDSS.values[ok7], w.X.values[ok7] / 1000.0, w.Y.values[ok7] / 1000.0
+        z7, x7, y7 = w[zc].values[ok7], w.X.values[ok7] / 1000.0, w.Y.values[ok7] / 1000.0
         acc7 = dict(x=[], y=[], z=[], i=[], j=[], k=[], t=[], fc=[])
         for z0, z1, code in facies_intervals(z7, f7[ok7].astype(int)):
             m_ = (z7 >= z0) & (z7 <= z1)
             add_cylinder(acc7, float(x7[m_].mean()), float(y7[m_].mean()), -z1, -z0, r_km,
-                         f"{h.well} ({src})<br>{F7_DISPLAY[code][0]}<br>TVDss {z0:.0f}–{z1:.0f} m", F7_DISPLAY[code][1])
+                         f"{h.well} ({src})<br>{F7_DISPLAY[code][0]}<br>{ZL} {z0:.0f}–{z1:.0f} {ZU}", F7_DISPLAY[code][1])
         if acc7["x"]:
             m7 = len(traces)
             idx.append(m7)
@@ -234,6 +239,45 @@ def well_traces(zg, r_km):
                                    textfont=dict(size=11, color="#222222"), hoverinfo="skip", showlegend=False))
         wmeta.append(dict(name=h.well, src=src, traces=idx, label=lab, m4=m4, m7=m7))
     return traces, wmeta
+
+
+# vertical domain of the viewer: depth (OUT/cubes, TVDss m) or time (WORK/time_*.npy, TWT ms); set in main()
+DOM = dict(name="depth", zcol="TVDSS", zlabel="TVDss", zunit="m")
+TWT_CUBES = {"fac4": "time_FAC4", "fac7": "time_FAC7", "vp": "time_VP", "vs": "time_VS", "rho": "time_RHO",
+             "phi": "time_PHI", "sw": "time_SW", "vsh": "time_VSH"}
+
+
+def cube_path(key):
+    if DOM["name"] == "twt":
+        return C.WORK / f"{TWT_CUBES[key]}.npy" if key in TWT_CUBES else None
+    return C.OUT / "cubes" / f"{key}.npy"
+
+
+def read_cube(key, sl):
+    """Decimated cube of the current domain (None if missing). TWT seismic = mean of the near/mid/far stacks."""
+    if DOM["name"] == "twt" and key == "seismic":
+        fs = [C.WORK / f"seis_{s}.npy" for s in ("near", "mid", "far")]
+        if not all(f.exists() for f in fs):
+            return None
+        return sum(read_decimated(f, sl).astype(np.float32) for f in fs) / 3.0
+    f = cube_path(key)
+    return read_decimated(f, sl) if f is not None and f.exists() else None
+
+
+def water_mask(sl):
+    if DOM["name"] == "twt":
+        v = read_decimated(C.WORK / "time_VS.npy", sl)
+        return ~np.isfinite(v) | (v <= 0.05)
+    return read_decimated(C.OUT / "cubes" / "vs.npy", sl) <= 0.0
+
+
+def tie_shifts():
+    """Accepted synthetic-tie shifts (ms) per well, as in s15 (TWT of the wells as used by the model)."""
+    f = C.WORK / "well_ties.csv"
+    if not f.exists():
+        return {}
+    d = pd.read_csv(f)
+    return dict(zip(d.well, np.where(d.accepted, d.shift_ms, 0.0))) if "accepted" in d else {}
 
 
 LOGS = [("VP", "vp", "VP (km/s)"), ("VS", "vs", "VS (km/s)"), ("RHO", "rho", "ρ (g/cm³)"),
@@ -249,13 +293,23 @@ def well_compare(zg):
     extra = [k for k, _, _ in LOGS if k not in w.columns]
     logs = pd.read_parquet(C.WORK / "wells.parquet", columns=["WELL", "MD"] + extra)
     w = w.merge(logs.drop_duplicates(["WELL", "MD"]), on=["WELL", "MD"], how="left")
-    fac = np.load(C.OUT / "cubes" / "fac4.npy", mmap_mode="r")
-    fac7 = np.load(C.OUT / "cubes" / "fac7.npy", mmap_mode="r")
-    Z = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
+    fac = np.load(cube_path("fac4"), mmap_mode="r")
+    fac7 = np.load(cube_path("fac7"), mmap_mode="r")
+    if DOM["name"] == "twt":
+        # vertical coordinate = TWT: the well 'TVDSS' column carries the (tie-shifted) TWT and the
+        # time->depth map of the horizons is the identity
+        w = w.assign(TVDSS=w.TWT)
+
+        class _TimeZ:
+            def __getitem__(self, idx):
+                return np.broadcast_to(np.asarray(c["ts"], float), (len(idx[0]), len(c["ts"])))
+        Z = _TimeZ()
+    else:
+        Z = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
     i7 = np.full(256, 255, np.uint8)                              # Ji-Fi code -> index in F7_CODES
     for n, c7 in enumerate(F7_CODES):
         i7[c7] = n
-    cubes = {f: np.load(C.OUT / "cubes" / f"{f}.npy", mmap_mode="r") for _, f, _ in LOGS}
+    cubes = {f: np.load(cube_path(f), mmap_mode="r") for _, f, _ in LOGS}
     ils, xls = c["ils"], c["xls"]
     out = {}
     r3 = lambda a, n=3: [None if not np.isfinite(v) else round(float(v), n) for v in a]
@@ -302,8 +356,9 @@ def well_compare(zg):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(C.OUT / "plots" / "facies_3d.html"))
-    ap.add_argument("--title", default="Roncador – modelo FaciesGAN em profundidade")
+    ap.add_argument("--out", default=None, help="default: plots/facies_3d.html (depth) or facies_3d_twt.html")
+    ap.add_argument("--domain", choices=("depth", "twt"), default="depth", help="vertical domain")
+    ap.add_argument("--title", default=None)
     ap.add_argument("--well-radius", type=float, default=50.0, help="well cylinder radius in metres")
     ap.add_argument("--zoom", type=float, default=0.51, help="camera distance factor (smaller = closer)")
     ap.add_argument("--di", type=int, default=2, help="inline decimation")
@@ -313,20 +368,34 @@ def main():
     ap.add_argument("--fdj", type=int, default=2, help="crossline decimation of the facies cubes")
     ap.add_argument("--fdk", type=int, default=1, help="depth decimation of the facies cubes")
     a = ap.parse_args()
+    twt = a.domain == "twt"
+    if twt:
+        DOM.update(name="twt", zcol="TWT", zlabel="TWT", zunit="ms")
+    if a.out is None:
+        a.out = str(C.OUT / "plots" / ("facies_3d_twt.html" if twt else "facies_3d.html"))
+    if a.title is None:
+        a.title = "Roncador – modelo FaciesGAN em " + ("tempo (TWT)" if twt else "profundidade")
+    out = Path(a.out)
+    other = out.name.replace("_twt.html", ".html") if twt else out.stem + "_twt.html"
 
     geom = json.loads((C.OUT / "geometry.json").read_text())
     il, xl = np.array(geom["il"]), np.array(geom["xl"])
     zax = geom["z_tvdss_m"]
     zg = zax["start"] + zax["step"] * np.arange(zax["n"])
+    if twt:                                                   # modelling time axis (ms)
+        tax = np.load(C.WORK / "axes.npy", allow_pickle=True).item()
+        assert list(tax["il"]) == list(il) and list(tax["xl"]) == list(xl), "time and depth grids differ"
+        zg = np.asarray(tax["t"], float)
+        zax = dict(start=float(zg[0]), step=float(zg[1] - zg[0]), n=len(zg))
     xs, ys = np.asarray(geom["x"]) / 1000.0, np.asarray(geom["y"]) / 1000.0
     sl = (slice(None, None, a.di), slice(None, None, a.dj), slice(None, None, a.dk))
     il_d, xl_d, z_d = il[::a.di], xl[::a.dj], zg[::a.dk]
     x_d, y_d = xs[::a.dj], ys[::a.di]
-    water = read_decimated(C.OUT / "cubes" / "vs.npy", sl) <= 0.0
+    water = water_mask(sl)
     print("decimated cube", water.shape, flush=True)
 
     slf = (slice(None, None, a.fdi), slice(None, None, a.fdj), slice(None, None, a.fdk))
-    water_f = read_decimated(C.OUT / "cubes" / "vs.npy", slf) <= 0.0
+    water_f = water_mask(slf)
     print("facies cubes", water_f.shape, flush=True)
     pmeta, pblobs = property_blobs(sl, water, slf, water_f)
     il_h, xl_h = il[::a.fdi], xl[::a.fdj]                 # horizons on the facies grid
@@ -343,7 +412,7 @@ def main():
     for h in hmeta:
         traces.append(go.Surface(**p0, surfacecolor=[[0]], visible=False,   # grid built in the browser
                                  colorscale=[[0, h["color"]], [1, h["color"]]], showscale=False, opacity=0.7,
-                                 name=h["name"], hovertemplate=h["name"] + "<br>TVDss %{customdata:.0f} m<extra></extra>",
+                                 name=h["name"], hovertemplate=h["name"] + f"<br>{DOM['zlabel']} %{{customdata:.0f}} {DOM['zunit']}<extra></extra>",
                                  lighting=dict(ambient=0.8, diffuse=0.4, specular=0.05)))
     h0 = 3
     for w in wmeta:
@@ -370,6 +439,7 @@ def main():
                                textfont=dict(size=20, color="#c0392b"), hoverinfo="skip", showlegend=False))
 
     zrange = float(zg[-1] - zg[0]) / 1000.0
+    zt = np.arange(np.ceil(zg[0] / 500.0) * 500.0, zg[-1] + 1e-6, 500.0)      # positive tick labels
     ar = dict(x=float(np.ptp(xs)) / float(np.ptp(ys)), y=1.0)
     fig = go.Figure(traces)
     fig.update_layout(
@@ -377,7 +447,8 @@ def main():
         # fixed box = grid extent: the scene must not re-fit to whatever is visible (hidden wells, horizons)
         scene=dict(xaxis=dict(title="X UTM (km)", range=[float(xs.min()), float(xs.max())], autorange=False),
                    yaxis=dict(title="Y UTM (km)", range=[float(ys.min()), float(ys.max())], autorange=False),
-                   zaxis=dict(title="Elevação (m)", range=[-float(zg[-1]), -float(zg[0]) + 260.0], autorange=False),
+                   zaxis=dict(title=f"{DOM['zlabel']} ({DOM['zunit']})", range=[-float(zg[-1]), -float(zg[0]) + 260.0],
+                              autorange=False, tickvals=list(-zt), ticktext=[f"{v:.0f}" for v in zt]),
                    aspectmode="manual", aspectratio=dict(**ar, z=2.0 * zrange / float(np.ptp(ys))),
                    camera=dict(eye=dict(x=a.zoom * 1.6, y=a.zoom * -1.6, z=a.zoom * 0.55),
                                center=dict(x=0, y=0, z=-0.07)), uirevision="keep"))
@@ -389,9 +460,11 @@ def main():
                 d0=[a.fdi, a.fdj, a.dk], gx=xs.round(5).tolist(), gy=ys.round(5).tolist(), gz=zg.tolist(),
                 gil=il.tolist(), gxl=xl.tolist(),
                 petrel=[C.PETREL_IL0, C.PETREL_IL_REF, C.PETREL_XL0, C.PETREL_XL_REF],
-                note=f"Fácies a cada {a.fdi} inlines, {a.fdj} crosslines e {a.fdk * zax['step']:.0f} m; demais "
-                     f"propriedades a cada {a.di} inlines, {a.dj} crosslines e {a.dk * zax['step']:.0f} m. "
-                     f"Inline/crossline na numeração interna (Petrel entre parênteses).")
+                domain=DOM["name"], zlabel=DOM["zlabel"], zunit=DOM["zunit"], zdefault=3500.0 if twt else 3000.0,
+                other=other,
+                note=f"Fácies a cada {a.fdi} inlines, {a.fdj} crosslines e {a.fdk * zax['step']:.0f} {DOM['zunit']}; "
+                     f"demais propriedades a cada {a.di} inlines, {a.dj} crosslines e {a.dk * zax['step']:.0f} "
+                     f"{DOM['zunit']}. Inline/crossline na numeração interna (Petrel entre parênteses).")
     html = (TEMPLATE.replace("%%TITLE%%", a.title)
             .replace("%%PLOTLY%%", get_plotlyjs())
             .replace("%%FIG%%", fig.to_json())
@@ -399,7 +472,6 @@ def main():
             .replace("%%PBLOBS%%", json.dumps(pblobs))
             .replace("%%HBLOBS%%", json.dumps(hblobs))
             .replace("%%WCOMP%%", json.dumps(wcomp, ensure_ascii=False)))
-    out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
     print("saved", out, f"{out.stat().st_size / 1e6:.1f} MB")
@@ -459,6 +531,8 @@ select { padding:4px; font:inherit; }
 <div id="panel">
   <h1>%%TITLE%%</h1>
   <p class="note" id="note"></p>
+  <div class="row"><div class="lab"><span>Domínio vertical</span></div>
+    <select id="domain"><option value="depth">Profundidade (TVDss, m)</option><option value="twt">Tempo (TWT, ms)</option></select></div>
   <details open><summary>Propriedade</summary>
     <div class="row"><select id="prop"></select></div>
     <div class="row" id="nrrow"><div class="lab"><span>Não-reservatório</span></div>
@@ -471,7 +545,7 @@ select { padding:4px; font:inherit; }
     <label><input type="checkbox" id="on1" checked> Crossline</label>
     <div class="row"><div class="lab"><span>Crossline</span><span class="val" id="v1"></span></div><input type="range" id="s1"></div>
     <label><input type="checkbox" id="on2" checked> Fatia em profundidade</label>
-    <div class="row"><div class="lab"><span>TVDss</span><span class="val" id="v2"></span></div><input type="range" id="s2"></div>
+    <div class="row"><div class="lab"><span id="zlab">TVDss</span><span class="val" id="v2"></span></div><input type="range" id="s2"></div>
     <div class="row"><div class="lab"><span>Suavizar planos (só a exibição)</span></div>
       <select id="smooth"><option value="0">nenhuma</option><option value="1" selected>leve (3×3 células)</option><option value="2">forte (5×5 células)</option></select></div>
     <label><input type="checkbox" id="water" checked> Mostrar coluna d'água <span class="note" style="margin:0">(fácies)</span></label>
@@ -484,7 +558,7 @@ select { padding:4px; font:inherit; }
       <select id="hzcolor"><option value="fixed">cor fixa de cada horizonte</option><option value="prop">propriedade dos planos (fácies, VP, …) no horizonte</option></select></div>
     <div class="row" id="hzoffrow"><div class="lab"><span>Deslocar horizontes (↑ sobe · ↓ desce)</span><span class="val" id="vhzoff">0 m</span></div>
       <input type="range" id="hzoff" min="-300" max="300" step="5" value="0">
-      <div class="btns"><button id="hzup" title="sobe 5 m">▲ 5 m</button><button id="hz0">zerar</button><button id="hzdn" title="desce 5 m">▼ 5 m</button></div></div>
+      <div class="btns"><button id="hzup">▲ 5</button><button id="hz0">zerar</button><button id="hzdn">▼ 5</button></div></div>
     <div id="hz"></div>
     <div class="row"><div class="lab"><span>Opacidade dos horizontes</span><span class="val" id="vhop"></span></div><input type="range" id="hop" min="10" max="100" step="5" value="70"></div>
   </details>
@@ -665,7 +739,7 @@ function shownColors(p) {
   if (p.kind === 'num') return null;
   return p.colors.map((c, k) => (p.nonres.includes(k) && nrMode !== 'gray') ? NR_WHITE : c);
 }
-const pos = [Math.floor(GI / 2), Math.floor(GJ / 2), Math.max(0, META.gz.findIndex(v => v >= 3000))];   // full grid
+const pos = [Math.floor(GI / 2), Math.floor(GJ / 2), Math.max(0, META.gz.findIndex(v => v >= META.zdefault))];   // full grid
 
 function colorscale(p) {
   if (p.kind !== 'num') {
@@ -751,7 +825,7 @@ function drawPlane(axis) {
     colorbar: [{ title: { text: prop.label, side: 'right' }, len: 0.6, thickness: 14 }] };
   Plotly.restyle(gd, upd, [axis]);
   const lab = axis === 0 ? `${META.gil[pos[0]]} (Petrel ${petrelIL(META.gil[pos[0]])})`
-            : axis === 1 ? `${META.gxl[pos[1]]} (Petrel ${petrelXL(META.gxl[pos[1]])})` : `${META.gz[pos[2]].toFixed(0)} m`;
+            : axis === 1 ? `${META.gxl[pos[1]]} (Petrel ${petrelXL(META.gxl[pos[1]])})` : `${META.gz[pos[2]].toFixed(0)} ${META.zunit}`;
   $('v' + axis).textContent = lab;
   if (axis < 2 && hzMode === 'lines') drawHzLines();
 }
@@ -924,20 +998,20 @@ async function showWell(name, noMove) {
   const cs = [];
   cols.slice(0, ncl).forEach((c, k) => { cs.push([k / ncl, c]); cs.push([(k + 1) / ncl, c]); });
   const traces = [{ type: 'heatmap', x: d.s, y: d.z, z: Zs, colorscale: cs, zmin: -0.5, zmax: ncl - 0.5, showscale: false,
-    hovertemplate: 'dist %{x:.0f} m<br>TVDss %{y:.0f} m<extra></extra>' }];
+    hovertemplate: `dist %{x:.0f} m<br>${META.zlabel} %{y:.0f} ${META.zunit}<extra></extra>` }];
   META.interval.forEach((n, q) => traces.push({ type: 'scatter', mode: 'lines', x: d.s, y: d.hz[n], name: n,
     line: { color: q ? '#111111' : '#f58231', dash: 'dash', width: 1.5 }, hoverinfo: 'name' }));
   traces.push({ type: 'scatter', mode: 'lines', x: d.sw, y: d.tz, line: { color: '#000', width: 12 }, hoverinfo: 'skip', showlegend: false });
   traces.push({ type: 'scatter', mode: 'markers', x: d.sw, y: d.tz, showlegend: false,
     marker: { symbol: 'square', size: 8, color: (sc === 7 ? d.f7 : d.f4).map(f => f >= 0 ? wc(f) : '#d0d0d0') },
-    hovertemplate: 'poço<br>TVDss %{y:.0f} m<extra></extra>' });
+    hovertemplate: `poço<br>${META.zlabel} %{y:.0f} ${META.zunit}<extra></extra>` });
   Plotly.react('wsec', traces, { margin: { l: 55, r: 10, t: 10, b: 40 }, showlegend: true,
     legend: { x: 0.01, y: 0.01, bgcolor: 'rgba(255,255,255,0.8)', font: { size: 11 } },
-    xaxis: { title: 'distância ao longo da seção (m)' }, yaxis: { title: 'TVDss (m)', autorange: 'reversed' },
+    xaxis: { title: 'distância ao longo da seção (m)' }, yaxis: { title: `${META.zlabel} (${META.zunit})`, autorange: 'reversed' },
     plot_bgcolor: '#f2f2f2' }, { responsive: true, displaylogo: false });
   // tracks: FAC4 well | cube, then logs well (black) vs cube (red)
   const tr = d.tracks, nt = 2 + META.logs.length, gap = 0.012, wdt = (1 - gap * (nt - 1)) / nt, lay = {
-    margin: { l: 50, r: 10, t: 28, b: 30 }, showlegend: false, yaxis: { autorange: 'reversed', title: 'TVDss (m)' } };
+    margin: { l: 50, r: 10, t: 28, b: 30 }, showlegend: false, yaxis: { autorange: 'reversed', title: `${META.zlabel} (${META.zunit})` } };
   const T = [], colw = f => f >= 0 ? wc(f) : '#d0d0d0', colc = f => f >= 0 ? cols[f] : '#d0d0d0';
   const ann = [];
   (sc === 7 ? ['f7w', 'f7c'] : ['f4w', 'f4c']).forEach((key, q) => {
@@ -973,6 +1047,11 @@ async function showWell(name, noMove) {
 (async function init() {
   loadColors();
   $('note').textContent = META.note;
+  $('zlab').textContent = META.zlabel;
+  $('vhzoff').textContent = '0 ' + META.zunit;
+  ['hzup', 'hzdn'].forEach(id => { $(id).textContent = (id === 'hzup' ? '▲ 5 ' : '▼ 5 ') + META.zunit; });
+  $('domain').value = META.domain;
+  $('domain').onchange = e => { if (e.target.value !== META.domain) location.href = META.other; };
   const sel = $('prop');
   META.props.forEach(p => sel.insertAdjacentHTML('beforeend', `<option value="${p.key}">${p.label}</option>`));
   sel.onchange = () => setProp(sel.value);
@@ -1020,7 +1099,8 @@ async function showWell(name, noMove) {
   $('smooth').onchange = e => { smooth = +e.target.value; [0, 1, 2].forEach(drawPlane); };
   const setShift = v => {         // slider value: positive = up; hzOff: positive = deeper
     v = Math.max(-300, Math.min(300, v)); $('hzoff').value = v; hzOff = -v;
-    $('vhzoff').textContent = v === 0 ? '0 m' : (v > 0 ? `${v} m acima` : `${-v} m abaixo`);
+    const u = META.zunit;
+    $('vhzoff').textContent = v === 0 ? `0 ${u}` : (v > 0 ? `${v} ${u} acima` : `${-v} ${u} abaixo`);
     refreshHz();
   };
   $('hzoff').oninput = () => setShift(+$('hzoff').value);
@@ -1044,7 +1124,7 @@ async function showWell(name, noMove) {
   const lt = [];
   META.horizons.forEach(h => { h.lines = [gd.data.length + lt.length, gd.data.length + lt.length + 1];
     [0, 1].forEach(() => lt.push({ type: 'scatter3d', mode: 'lines', x: [], y: [], z: [], visible: false, showlegend: false,
-      name: h.name, line: { color: h.color, width: 6 }, hovertemplate: h.name + '<br>elevação %{z:.0f} m<extra></extra>', connectgaps: false })); });
+      name: h.name, line: { color: h.color, width: 6 }, hovertemplate: h.name + '<br>' + (META.domain === 'twt' ? '−TWT' : 'elevação') + ' %{z:.0f} ' + META.zunit + '<extra></extra>', connectgaps: false })); });
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
   setAspect();
