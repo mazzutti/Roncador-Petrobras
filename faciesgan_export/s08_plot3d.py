@@ -409,6 +409,10 @@ select { padding:4px; font:inherit; }
   <details open><summary>Horizontes</summary>
     <div class="row"><div class="lab"><span>Mostrar como</span></div>
       <select id="hzmode"><option value="lines">linhas nos planos inline / crossline</option><option value="surf">superfícies</option></select></div>
+    <div class="row"><div class="lab"><span>Colorir por</span></div>
+      <select id="hzcolor"><option value="fixed">cor fixa de cada horizonte</option><option value="prop">propriedade dos planos (fácies, VP, …) no horizonte</option></select></div>
+    <div class="row" id="hzoffrow" style="display:none"><div class="lab"><span>Amostrar abaixo do horizonte</span><span class="val" id="vhzoff">0 m</span></div>
+      <input type="range" id="hzoff" min="-60" max="60" step="5" value="0"></div>
     <div id="hz"></div>
     <div class="row"><div class="lab"><span>Opacidade dos horizontes</span><span class="val" id="vhop"></span></div><input type="range" id="hop" min="10" max="100" step="5" value="70"></div>
   </details>
@@ -552,8 +556,8 @@ function onPick(el) {
     const h = META.horizons[k];
     pickColor(h.color, c => {
       h.color = c; el.style.background = c;
-      Plotly.restyle(gd, { colorscale: [[[0, c], [1, c]]] }, [h.trace]);
-      if (h.lines) Plotly.restyle(gd, { 'line.color': c }, h.lines);
+      if (h.q) drawHzSurface(h); else Plotly.restyle(gd, { colorscale: [[[0, c], [1, c]]] }, [h.trace]);
+      drawHzLines();
       saveColors();
     });
   }
@@ -666,6 +670,7 @@ function setNonres(mode) {
   if (prop.kind !== 'num') { drawLegend(); [0, 1, 2].forEach(drawPlane); }
   wellColors();
   if ($('wsel').value) showWell($('wsel').value);
+  if (hzColor === 'prop') refreshHz();
 }
 async function setProp(key) {
   prop = META.props.find(p => p.key === key);
@@ -673,37 +678,71 @@ async function setProp(key) {
   $('nrrow').style.display = prop.kind === 'num' ? 'none' : 'block';
   drawLegend();
   [0, 1, 2].forEach(drawPlane);
+  if (hzColor === 'prop') refreshHz();
 }
-let hzMode = 'lines';
+let hzMode = 'lines', hzColor = 'fixed', hzOff = 0;
 async function loadHz(h) {
   if (h.q) return;
   h.q = await hzData(h.name);
-  const Z = [], CD = [];
+  drawHzSurface(h);
+}
+function hzSample(i, j, v) {  // value of the plane property at the horizon (+ offset), null = not shown
+  const z = v / 10 + hzOff, k = Math.round((z - META.z[0]) / (META.z[1] - META.z[0]));
+  if (k < 0 || k >= NK) return null;
+  return value(data[(i * NJ + j) * NK + k]);
+}
+function hzStyle(h) {         // colour attributes of a horizon trace (fixed colour or plane property)
+  if (hzColor === 'fixed') return { colorscale: [[0, h.color], [1, h.color]], cmin: 0, cmax: 1 };
+  return { colorscale: colorscale(prop), cmin: prop.kind === 'num' ? prop.lo : -0.5,
+           cmax: prop.kind === 'num' ? prop.hi : prop.colors.length - 0.5, reversescale: !!prop.reverse };
+}
+function drawHzSurface(h) {
+  if (!h.q) return;
+  const byProp = hzColor === 'prop' && data, Z = [], CD = [], SC = [];
   for (let i = 0; i < NI; i++) {
-    const z = [], cd = [];
-    for (let j = 0; j < NJ; j++) { const v = h.q[i * NJ + j]; z.push(v ? -v / 10 : null); cd.push(v ? v / 10 : null); }
-    Z.push(z); CD.push(cd);
+    const z = [], cd = [], sc = [];
+    for (let j = 0; j < NJ; j++) {
+      const v = h.q[i * NJ + j];
+      const s = v && byProp ? hzSample(i, j, v) : 0;
+      const show = v && (!byProp || s !== null);
+      z.push(show ? -v / 10 : null); cd.push(v ? v / 10 : null); sc.push(show ? s : null);
+    }
+    Z.push(z); CD.push(cd); SC.push(sc);
   }
-  Plotly.restyle(gd, { z: [Z], customdata: [CD] }, [h.trace]);
+  const st = hzStyle(h);
+  Plotly.restyle(gd, { z: [Z], customdata: [CD], surfacecolor: [SC], colorscale: [st.colorscale], cmin: [st.cmin],
+    cmax: [st.cmax], reversescale: [!!st.reversescale] }, [h.trace]);
 }
 function hzLine(h, axis) {    // intersection of the horizon with the inline (axis 0) or crossline (axis 1) plane
-  const x = [], y = [], z = [];
-  if (axis === 0) { const i = pos[0]; for (let j = 0; j < NJ; j++) { const v = h.q[i * NJ + j]; x.push(META.x[j]); y.push(META.y[i]); z.push(v ? -v / 10 : null); } }
-  else { const j = pos[1]; for (let i = 0; i < NI; i++) { const v = h.q[i * NJ + j]; x.push(META.x[j]); y.push(META.y[i]); z.push(v ? -v / 10 : null); } }
-  return { x, y, z };
+  const x = [], y = [], z = [], c = [], byProp = hzColor === 'prop' && data;
+  const n = axis === 0 ? NJ : NI;
+  for (let m = 0; m < n; m++) {
+    const i = axis === 0 ? pos[0] : m, j = axis === 0 ? m : pos[1], v = h.q[i * NJ + j];
+    const s = v && byProp ? hzSample(i, j, v) : 0;
+    const show = v && (!byProp || s !== null);
+    x.push(META.x[j]); y.push(META.y[i]); z.push(show ? -v / 10 : null); c.push(show ? s : 0);
+  }
+  return { x, y, z, c };
 }
 function drawHzLines() {      // refresh the line traces of every horizon (after a slider move or a toggle)
-  const idx = [], X = [], Y = [], Zl = [], vis = [];
+  const idx = [], X = [], Y = [], Zl = [], vis = [], LC = [], LCS = [], LMIN = [], LMAX = [], LREV = [];
   META.horizons.forEach(h => {
     if (h.lines === undefined) return;
-    const on = hzMode === 'lines' && $('h_' + h.name).checked && h.q;
+    const on = hzMode === 'lines' && $('h_' + h.name).checked && h.q, st = hzStyle(h);
     [0, 1].forEach(a => {
       const show = on && $('on' + a).checked;
-      const l = show ? hzLine(h, a) : { x: [], y: [], z: [] };
+      const l = show ? hzLine(h, a) : { x: [], y: [], z: [], c: [] };
       idx.push(h.lines[a]); X.push(l.x); Y.push(l.y); Zl.push(l.z); vis.push(!!show);
+      LC.push(hzColor === 'fixed' ? h.color : l.c); LCS.push(st.colorscale); LMIN.push(st.cmin); LMAX.push(st.cmax);
+      LREV.push(!!st.reversescale);
     });
   });
-  if (idx.length) Plotly.restyle(gd, { x: X, y: Y, z: Zl, visible: vis }, idx);
+  if (idx.length) Plotly.restyle(gd, { x: X, y: Y, z: Zl, visible: vis, 'line.color': LC, 'line.colorscale': LCS,
+    'line.cmin': LMIN, 'line.cmax': LMAX, 'line.reversescale': LREV }, idx);
+}
+function refreshHz() {        // after a property / colour / offset change
+  META.horizons.forEach(h => { if (h.q) drawHzSurface(h); });
+  drawHzLines();
 }
 async function toggleHz(h, on) {
   if (on) await loadHz(h);
@@ -830,7 +869,9 @@ async function showWell(name) {
   $('wall').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = true); setWells(); };
   $('wnone').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = false); setWells(); };
   $('nr').onchange = e => setNonres(e.target.value);
-  $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); };
+  $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); };
+  $('hzcolor').onchange = e => { hzColor = e.target.value; $('hzoffrow').style.display = hzColor === 'prop' ? 'block' : 'none'; refreshHz(); };
+  $('hzoff').oninput = () => { hzOff = +$('hzoff').value; $('vhzoff').textContent = (hzOff > 0 ? '+' : '') + hzOff + ' m'; refreshHz(); };
   $('ex').oninput = setAspect;
   const ws = $('wsel');
   Object.keys(WCOMP).forEach(n => ws.insertAdjacentHTML('beforeend', `<option value="${n}">${n}${WCOMP[n].acc === null ? '' : ' · acerto ' + WCOMP[n].acc.toFixed(2)}</option>`));
