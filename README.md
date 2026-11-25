@@ -16,6 +16,7 @@ Vsh, sísmica), mover inline, crossline e fatia em profundidade, ligar os horizo
 superfícies, escolher os poços e comparar cada poço com o cubo (seção FAC4 pelo poço e perfis poço ×
 cubo).
 
+
 ## Resultado atual
 
 | | |
