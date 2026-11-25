@@ -448,6 +448,13 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 #whead button { border:none; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
 #wbody { flex:1; display:flex; min-height:0; }
 #wsec { flex:1.3; min-width:0; } #wtracks { flex:1; min-width:0; }
+#fpanel { display:none; height:46vh; flex:none; border-top:1px solid var(--line); background:var(--panel); flex-direction:column; }
+#fhead { display:flex; justify-content:space-between; align-items:center; padding:4px 12px; font-size:13px; }
+#fhead button { border:none; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
+#fsec { flex:1; min-height:0; }
+.chips { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; }
+.chip { border:1px solid var(--line); border-radius:10px; padding:1px 7px; font-size:12px; cursor:pointer; background:#fff; }
+.chip:hover { border-color:#c0392b; text-decoration:line-through; }
 #busy { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:#1d2327; color:#fff; padding:6px 12px; border-radius:6px; font-size:13px; display:none; z-index:5; }
 h1 { font-size:16px; margin:0 0 4px; }
 .note { color:var(--muted); font-size:12px; margin:0 0 10px; }
@@ -531,6 +538,13 @@ select { padding:4px; font:inherit; }
     <label><input type="checkbox" id="wgo" checked> Levar os planos até o poço</label>
     <p class="note" id="wacc"></p>
   </details>
+  <details open><summary>Seção pelos poços</summary>
+    <p class="note" style="margin:4px 0">Poços na ordem do caminho (zig-zag); clique num poço da lista para tirá-lo.</p>
+    <div class="row"><select id="fadd"><option value="">+ adicionar poço ao fim…</option></select></div>
+    <div id="flist" class="chips"></div>
+    <div class="btns"><button id="fauto">Ordem automática</button><button id="fclear">Limpar</button></div>
+    <div class="btns"><button id="fshow">Mostrar seção</button></div>
+  </details>
   <details><summary>Visualização</summary>
     <div class="row"><div class="lab"><span>Exagero vertical</span><span class="val" id="vex"></span></div><input type="range" id="ex" min="1" max="6" step="0.5" value="2"></div>
     <label><input type="checkbox" id="northon" checked> Mostrar seta do norte</label>
@@ -541,6 +555,7 @@ select { padding:4px; font:inherit; }
   <div id="gd" style="width:100%;flex:1;min-height:0"></div>
   <div id="wpanel"><div id="whead"><b id="wtitle"></b><button id="wclose" title="fechar">×</button></div>
     <div id="wbody"><div id="wsec"></div><div id="wtracks"></div></div></div>
+  <div id="fpanel"><div id="fhead"><b id="ftitle"></b><button id="fclose" title="fechar">×</button></div><div id="fsec"></div></div>
 </div>
 </div>
 <script>
@@ -813,6 +828,7 @@ function setNonres(mode) {
   wellColors();
   if ($('wsel').value) showWell($('wsel').value, true);
   if (hzColor === 'prop') refreshHz();
+  if (fenceOpen) drawFence();
 }
 let lastScheme = 4;
 async function setProp(key) {
@@ -824,6 +840,7 @@ async function setProp(key) {
   if (hzColor === 'prop') refreshHz();
   const sc = wellScheme();
   if (sc !== lastScheme) { lastScheme = sc; wellColors(); setWells(); if ($('wsel').value) showWell($('wsel').value, true); }
+  if (fenceOpen) drawFence();
 }
 
 // ---------------------------------------------------------------- horizons
@@ -1064,6 +1081,114 @@ async function showWell(name, noMove) {
   }
 }
 
+
+// ---------------------------------------------------------------- section through the wells (fence)
+let fence = [], fenceOpen = false, fenceTrace = null;
+function wellXY(name) {       // reservoir position: mean of the facies intervals (km)
+  const d = WELLS[DOMN][name];
+  if (!d) return null;
+  const iv = d.iv4.length ? d.iv4 : d.iv7;
+  if (!iv.length) return [d.x, d.y];
+  let sx = 0, sy = 0, n = 0;
+  for (let s = 0; s < iv.length; s += 5) { sx += iv[s]; sy += iv[s + 1]; n++; }
+  return [sx / n, sy / n];
+}
+function fenceAuto() {        // nearest-neighbour path from the westernmost well (wells with data, checked)
+  let left = META.wells.filter(w => WELLS[DOMN][w.name] && $('w_' + w.name).checked).map(w => w.name);
+  if (!left.length) left = META.wells.filter(w => WELLS[DOMN][w.name]).map(w => w.name);
+  let cur = left.reduce((a, b) => wellXY(b)[0] < wellXY(a)[0] ? b : a);
+  const out = [cur];
+  left = left.filter(n => n !== cur);
+  while (left.length) {
+    const p = wellXY(cur);
+    cur = left.reduce((a, b) => Math.hypot(...wellXY(b).map((v, i) => v - p[i])) < Math.hypot(...wellXY(a).map((v, i) => v - p[i])) ? b : a);
+    out.push(cur); left = left.filter(n => n !== cur);
+  }
+  fence = out; drawFenceList();
+}
+function drawFenceList() {
+  $('flist').innerHTML = fence.map((n, k) => `<span class="chip" data-k="${k}" title="tirar da seção">${k + 1}. ${n}</span>`).join('');
+}
+async function drawFence() {
+  if (fence.length < 2) { $('ftitle').textContent = 'Escolha pelo menos 2 poços.'; return; }
+  fenceOpen = true;
+  $('fpanel').style.display = 'flex';
+  // polyline every 25 m (facies grid)
+  const V = fence.map(wellXY).filter(v => v), X = [], Y = [], S = [], SV = [0];
+  let s0 = 0;
+  for (let q = 0; q + 1 < V.length; q++) {
+    const [ax, ay] = V[q], [bx, by] = V[q + 1], L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L / 0.025));
+    for (let m = 0; m < n; m++) { X.push(ax + (bx - ax) * m / n); Y.push(ay + (by - ay) * m / n); S.push((s0 + L * m / n) * 1000); }
+    s0 += L; SV.push(s0 * 1000);
+  }
+  X.push(V[V.length - 1][0]); Y.push(V[V.length - 1][1]); S.push(s0 * 1000);
+  const dx = META.gx[1] - META.gx[0], dy = META.gy[1] - META.gy[0];
+  const FI = Y.map(y => Math.max(0, Math.min(GI - 1, Math.round((y - META.gy[0]) / dy))));
+  const FJ = X.map(x => Math.max(0, Math.min(GJ - 1, Math.round((x - META.gx[0]) / dx))));
+  // horizons along the fence: the interval ones + the ones switched on
+  const hzs = [];
+  for (const h of META.horizons) {
+    if (!(META.interval.includes(h.name) || $('h_' + h.name).checked)) continue;
+    const q = await hzData(h.name);
+    if (!q) continue;
+    hzs.push({ h, z: FI.map((i, m) => { const v = q[Math.min(NI - 1, Math.round(i / D0[0])) * NJ + Math.min(NJ - 1, Math.round(FJ[m] / D0[1]))]; return v ? v / 10 : null; }) });
+  }
+  const iv = hzs.filter(o => META.interval.includes(o.h.name)).flatMap(o => o.z.filter(v => v !== null));
+  const pad = 150, zmin = iv.length ? Math.min(...iv) - pad : GZ[0], zmax = iv.length ? Math.max(...iv) + pad : GZ[GK - 1];
+  const [di, dj, dk] = prop.d, [ni, nj, nk] = prop.n;
+  const k0 = Math.max(0, Math.floor((zmin - GZ[0]) / (DZ * dk))), k1 = Math.min(nk - 1, Math.ceil((zmax - GZ[0]) / (DZ * dk)));
+  const ZY = [], Zs = [];
+  for (let k = k0; k <= k1; k++) {
+    ZY.push(GZ[Math.min(GK - 1, k * dk)]);
+    const row = [];
+    for (let m = 0; m < S.length; m++) {
+      const pi = Math.min(ni - 1, Math.round(FI[m] / di)), pj = Math.min(nj - 1, Math.round(FJ[m] / dj));
+      row.push(value(data[(pi * nj + pj) * nk + k]));
+    }
+    Zs.push(row);
+  }
+  const num = prop.kind === 'num';
+  const traces = [{ type: 'heatmap', x: S, y: ZY, z: Zs, colorscale: colorscale(prop), reversescale: !!prop.reverse,
+    zmin: num ? prop.lo : -0.5, zmax: num ? prop.hi : prop.colors.length - 0.5, showscale: num,
+    colorbar: num ? { title: { text: prop.label, side: 'right' }, thickness: 12 } : undefined,
+    hovertemplate: `dist %{x:.0f} m<br>${ZL} %{y:.0f} ${ZU}` + (num ? '<br>%{z:.3f}' : '') + '<extra></extra>' }];
+  hzs.forEach(o => traces.push({ type: 'scatter', mode: 'lines', x: S, y: o.z, name: o.h.name, connectgaps: false,
+    line: { color: o.h.color, width: META.interval.includes(o.h.name) ? 2 : 1.4 }, hoverinfo: 'name' }));
+  // wells at their vertex: facies intervals of the scheme followed by the planes
+  const sc = wellScheme(), cur = wellCur(sc), wx = [], wy = [], wcol = [];
+  fence.forEach((n, q) => {
+    const d = WELLS[DOMN][n];
+    if (!d) return;
+    const ivs = sc === 7 ? d.iv7 : d.iv4, st = ZU === 'ms' ? 2 : 2;
+    for (let s = 0; s < ivs.length; s += 5) {
+      const z0 = ivs[s + 2], z1 = ivs[s + 3], c = ivs[s + 4];
+      if (z1 < zmin || z0 > zmax) continue;
+      for (let z = z0; z <= z1; z += st) { wx.push(SV[q]); wy.push(z); wcol.push(cur(c)); }
+    }
+  });
+  SV.forEach(sv => traces.push({ type: 'scatter', mode: 'lines', x: [sv, sv], y: [zmin, zmax], line: { color: '#111', width: 0.6 },
+    hoverinfo: 'skip', showlegend: false }));
+  traces.push({ type: 'scatter', mode: 'markers', x: wx, y: wy, marker: { symbol: 'square', size: 7, color: wcol, line: { width: 0 } },
+    hoverinfo: 'skip', showlegend: false });
+  traces.push({ type: 'scatter', mode: 'markers', x: SV, y: SV.map(() => zmin), marker: { symbol: 'triangle-down', size: 12, color: '#1f3fbf' },
+    text: fence, hovertemplate: '%{text}<extra></extra>', showlegend: false, cliponaxis: false });
+  const ann = SV.map((sv, q) => ({ x: sv, y: zmin, yref: 'y', text: fence[q], textangle: -90, showarrow: false, yanchor: 'bottom',
+    xanchor: 'center', yshift: 10, font: { size: 10 } }));
+  Plotly.react('fsec', traces, { margin: { l: 60, r: 20, t: 70, b: 40 }, showlegend: true,
+    legend: { orientation: 'h', x: 0, y: -0.12, font: { size: 10 } }, annotations: ann, plot_bgcolor: '#d9d9d9',
+    xaxis: { title: 'distância ao longo da seção pelos poços (m)', range: [0, S[S.length - 1]] },
+    yaxis: { title: `${ZL} (${ZU})`, range: [zmax, zmin] } }, { responsive: true, displaylogo: false });
+  $('ftitle').textContent = `Seção pelos poços · ${prop.label} · ${fence.length} poços, ${(S[S.length - 1] / 1000).toFixed(1)} km · ${ZL}`;
+  // path on top of the model in 3D
+  const zt = -GZ[0] + 100, vx = V.map(v => v[0]), vy = V.map(v => v[1]);
+  Plotly.restyle(gd, { x: [vx], y: [vy], z: [vx.map(() => zt)], visible: true }, [fenceTrace]);
+  Plotly.Plots.resize(gd);
+}
+function closeFence() {
+  fenceOpen = false; $('fpanel').style.display = 'none';
+  Plotly.restyle(gd, { visible: false }, [fenceTrace]);
+  Plotly.Plots.resize(gd);
+}
 // ---------------------------------------------------------------- vertical domain
 function domainLabels() {
   $('note').textContent = D.note;
@@ -1150,7 +1275,15 @@ async function setDomain(name) {
   $('wall').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = true); syncGroups(); setWells(); };
   $('wnone').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = false); syncGroups(); setWells(); };
   $('nr').onchange = e => setNonres(e.target.value);
-  $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); };
+  $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); if (fenceOpen) drawFence(); };
+  const fadd = $('fadd');
+  META.wells.forEach(w => fadd.insertAdjacentHTML('beforeend', `<option value="${w.name}">${w.name} (${w.src === 'Ji-Fi' ? 'Ji-Fi' : 'derivado'})</option>`));
+  fadd.onchange = () => { if (fadd.value && !fence.includes(fadd.value)) { fence.push(fadd.value); drawFenceList(); if (fenceOpen) drawFence(); } fadd.value = ''; };
+  $('flist').onclick = e => { const c = e.target.closest('.chip'); if (!c) return; fence.splice(+c.dataset.k, 1); drawFenceList(); if (fenceOpen) drawFence(); };
+  $('fauto').onclick = () => { fenceAuto(); if (fenceOpen) drawFence(); };
+  $('fclear').onclick = () => { fence = []; drawFenceList(); closeFence(); };
+  $('fshow').onclick = () => { if (fence.length < 2) fenceAuto(); drawFence(); };
+  $('fclose').onclick = closeFence;
   $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
   $('smooth').onchange = e => { smooth = +e.target.value; [0, 1, 2].forEach(drawPlane); };
   const setShift = v => {         // slider value: positive = up; hzOff: positive = deeper / later
@@ -1182,6 +1315,9 @@ async function setDomain(name) {
   META.horizons.forEach(h => { h.lines = [gd.data.length + lt.length, gd.data.length + lt.length + 1];
     [0, 1].forEach(() => lt.push({ type: 'scatter3d', mode: 'lines', x: [], y: [], z: [], visible: false, showlegend: false,
       name: h.name, line: { color: h.color, width: 6 }, connectgaps: false })); });
+  fenceTrace = gd.data.length + lt.length;              // path of the well section on top of the model
+  lt.push({ type: 'scatter3d', mode: 'lines+markers', x: [], y: [], z: [], visible: false, showlegend: false, hoverinfo: 'skip',
+    line: { color: '#1f3fbf', width: 6 }, marker: { size: 4, color: '#1f3fbf' } });
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
   sceneAxis();
