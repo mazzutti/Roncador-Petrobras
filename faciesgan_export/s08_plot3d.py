@@ -423,8 +423,10 @@ select { padding:4px; font:inherit; }
 .btns { display:flex; gap:6px; margin:6px 0; }
 .btns button { flex:1; font:inherit; font-size:12px; padding:4px; border:1px solid var(--line); background:#fff; border-radius:4px; cursor:pointer; }
 .btns button:hover { border-color:var(--accent); }
-#wells { max-height:260px; overflow-y:auto; columns:2; column-gap:10px; font-size:13px; }
-#wells label { margin:2px 0; break-inside:avoid; }
+#wells { max-height:300px; overflow-y:auto; font-size:13px; }
+#wells .wgrp { margin:6px 0 2px; font-weight:600; font-size:13px; }
+#wells .wlist { columns:2; column-gap:10px; }
+#wells .wlist label { margin:2px 0; break-inside:avoid; }
 .hz-sw { width:12px; height:12px; border-radius:2px; flex:none; }
 .pick { cursor:pointer; } .pick:hover { outline:2px solid var(--accent); outline-offset:1px; }
 #cpop { display:none; position:fixed; z-index:20; background:var(--panel); border:1px solid var(--line); border-radius:8px;
@@ -475,6 +477,7 @@ select { padding:4px; font:inherit; }
   </details>
   <details open><summary>Poços</summary>
     <div class="btns"><button id="wall">Todos</button><button id="wnone">Nenhum</button></div>
+    <div class="btns"><button id="wjifi">Só Ji-Fi</button><button id="wder">Só derivados</button></div>
     <label><input type="checkbox" id="wlab" checked> Mostrar nomes</label>
     <div id="wells"></div>
     <div class="legend" id="wlegend"></div>
@@ -975,11 +978,28 @@ async function showWell(name, noMove) {
   $('hop').oninput = () => { $('vhop').textContent = $('hop').value + '%'; Plotly.restyle(gd, { opacity: $('hop').value / 100 }, META.horizons.map(h => h.trace)); };
   $('vhop').textContent = $('hop').value + '%';
   const wl = $('wells');
-  META.wells.forEach(w => wl.insertAdjacentHTML('beforeend', `<label title="fácies ${w.src}"><input type="checkbox" id="w_${w.name}" checked>${w.name}</label>`));
-  META.wells.forEach(w => { $('w_' + w.name).onchange = setWells; });
+  const GROUPS = [['Ji-Fi', 'Fácies Ji-Fi (interpretação do Petrel)', 'gj'], ['derivada dos perfis', 'Fácies derivadas dos perfis', 'gd']];
+  const syncGroups = () => GROUPS.forEach(([src, , id]) => {
+    if (!$(id)) return;
+    const ws_ = META.wells.filter(w => w.src === src), n = ws_.filter(w => $('w_' + w.name).checked).length;
+    $(id).checked = n === ws_.length; $(id).indeterminate = n > 0 && n < ws_.length;
+  });
+  GROUPS.forEach(([src, title, id]) => {
+    const ws_ = META.wells.filter(w => w.src === src);
+    if (!ws_.length) return;
+    wl.insertAdjacentHTML('beforeend', `<label class="wgrp"><input type="checkbox" id="${id}" checked>${title} (${ws_.length})</label>
+      <div class="wlist">${ws_.map(w => `<label title="fácies ${w.src}"><input type="checkbox" id="w_${w.name}" checked>${w.name}</label>`).join('')}</div>`);
+  });
+  META.wells.forEach(w => { $('w_' + w.name).onchange = () => { syncGroups(); setWells(); }; });
+  GROUPS.forEach(([src, , id]) => { if ($(id)) $(id).onchange = e => {
+    META.wells.filter(w => w.src === src).forEach(w => { $('w_' + w.name).checked = e.target.checked; });
+    syncGroups(); setWells(); }; });
+  const only = src => { META.wells.forEach(w => { $('w_' + w.name).checked = w.src === src; }); syncGroups(); setWells(); };
+  $('wjifi').onclick = () => only('Ji-Fi');
+  $('wder').onclick = () => only('derivada dos perfis');
   $('wlab').onchange = setWells;
-  $('wall').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = true); setWells(); };
-  $('wnone').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = false); setWells(); };
+  $('wall').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = true); syncGroups(); setWells(); };
+  $('wnone').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = false); syncGroups(); setWells(); };
   $('nr').onchange = e => setNonres(e.target.value);
   $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); };
   $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
@@ -995,7 +1015,11 @@ async function showWell(name, noMove) {
   $('hz0').onclick = () => setShift(0);
   $('ex').oninput = setAspect;
   const ws = $('wsel');
-  Object.keys(WCOMP).forEach(n => ws.insertAdjacentHTML('beforeend', `<option value="${n}">${n}${WCOMP[n].acc === null ? '' : ' · acerto ' + WCOMP[n].acc.toFixed(2)}</option>`));
+  GROUPS.forEach(([src, title]) => {
+    const names = Object.keys(WCOMP).filter(n => (META.wells.find(w => w.name === n) || {}).src === src);
+    if (names.length) ws.insertAdjacentHTML('beforeend', `<optgroup label="${title}">${names.map(n =>
+      `<option value="${n}">${n}${WCOMP[n].acc === null ? '' : ' · acerto ' + WCOMP[n].acc.toFixed(2)}</option>`).join('')}</optgroup>`);
+  });
   ws.onchange = () => showWell(ws.value);
   $('wiso').onchange = () => showWell(ws.value, true);
   $('wclose').onclick = () => { ws.value = ''; showWell(''); };
