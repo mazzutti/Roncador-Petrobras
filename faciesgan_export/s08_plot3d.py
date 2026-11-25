@@ -355,6 +355,19 @@ def main():
     traces += wtr
     for n, h in enumerate(hmeta):
         h["trace"] = h0 + n
+    # north arrow (+Y = UTM north) on top of the model, near the north-west corner
+    xr, yr = float(np.ptp(xs)), float(np.ptp(ys))
+    xa, za = float(xs.min()) + 0.07 * xr, -float(zg[0]) + 150.0
+    y0, y1 = float(ys.max()) - 0.26 * yr, float(ys.max()) - 0.06 * yr
+    hw, hl = 0.035 * xr, 0.06 * yr                                  # head half-width, head length
+    north = [len(traces), len(traces) + 1, len(traces) + 2]
+    traces.append(go.Scatter3d(x=[xa, xa], y=[y0, y1 - hl], z=[za, za], mode="lines",
+                               line=dict(color="#c0392b", width=9), hoverinfo="skip", showlegend=False))
+    traces.append(go.Mesh3d(x=[xa - hw, xa + hw, xa], y=[y1 - hl, y1 - hl, y1], z=[za, za, za], i=[0], j=[1], k=[2],
+                            color="#c0392b", opacity=1.0, flatshading=True, hoverinfo="skip", showlegend=False,
+                            lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0)))
+    traces.append(go.Scatter3d(x=[xa], y=[y1 + 0.04 * yr], z=[za], mode="text", text=["<b>N</b>"],
+                               textfont=dict(size=20, color="#c0392b"), hoverinfo="skip", showlegend=False))
 
     zrange = float(zg[-1] - zg[0]) / 1000.0
     ar = dict(x=float(np.ptp(xs)) / float(np.ptp(ys)), y=1.0)
@@ -372,7 +385,7 @@ def main():
                 x=x_h.round(5).tolist(), y=y_h.round(5).tolist(), props=pmeta, horizons=hmeta,
                 nonres_color=F4[0][1], interval=list(C.RESERVOIR_INTERVAL),
                 logs=[dict(key=k, label=l) for k, _, l in LOGS],
-                wells=wmeta, aspect=dict(**ar, zunit=zrange / float(np.ptp(ys))),
+                wells=wmeta, aspect=dict(**ar, zunit=zrange / float(np.ptp(ys))), north=north,
                 d0=[a.fdi, a.fdj, a.dk], gx=xs.round(5).tolist(), gy=ys.round(5).tolist(), gz=zg.tolist(),
                 gil=il.tolist(), gxl=xl.tolist(),
                 petrel=[C.PETREL_IL0, C.PETREL_IL_REF, C.PETREL_XL0, C.PETREL_XL_REF],
@@ -490,6 +503,7 @@ select { padding:4px; font:inherit; }
   </details>
   <details><summary>Visualização</summary>
     <div class="row"><div class="lab"><span>Exagero vertical</span><span class="val" id="vex"></span></div><input type="range" id="ex" min="1" max="6" step="0.5" value="2"></div>
+    <label><input type="checkbox" id="northon" checked> Mostrar seta do norte</label>
     <div class="btns"><button id="reset">Restaurar câmera</button></div>
   </details>
 </div>
@@ -1024,6 +1038,7 @@ async function showWell(name, noMove) {
   $('wiso').onchange = () => showWell(ws.value, true);
   $('wclose').onclick = () => { ws.value = ''; showWell(''); };
   $('reset').onclick = () => Plotly.relayout(gd, { 'scene.camera': JSON.parse(JSON.stringify(CAM0)) });
+  $('northon').onchange = e => Plotly.restyle(gd, { visible: e.target.checked }, META.north);
   await Plotly.newPlot(gd, FIG.data, FIG.layout, { responsive: true, displaylogo: false });
   // two line traces per horizon (inline, crossline), appended after the wells
   const lt = [];
