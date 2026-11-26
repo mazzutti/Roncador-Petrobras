@@ -32,7 +32,7 @@ STEP_M = 12.5
 F4 = C.FACIES4_DISPLAY
 CUBES_TWT = {"fac4": "time_FAC4", "fac7": "time_FAC7", "vp": "time_VP", "vs": "time_VS", "rho": "time_RHO",
              "phi": "time_PHI", "sw": "time_SW", "vsh": "time_VSH"}
-LABELS = {"fac4": "FAC4", "fac7": "FAC7 (Ji-Fi)", "vp": "VP (km/s)", "vs": "VS (km/s)", "rho": "ρ (g/cm³)",
+LABELS = {"fac4": "FAC4", "fac7": "FAC7", "vp": "VP (km/s)", "vs": "VS (km/s)", "rho": "ρ (g/cm³)",
           "phi": "φ", "sw": "Sw", "vsh": "Vsh"}
 
 

@@ -143,7 +143,9 @@ LOG_CURVES = {
 }
 FACIES_CURVES = ["Facies_petrofisica9", "Facies_BayesianClassification3"]  # priority order
 
-# Petrel / Jason Ji-Fi facies template codes (derived from *_Prob_BayesianClassification3)
+# Facies template codes of the Petrel project (the 7 classes of the Jason Ji-Fi template). The well labels
+# come from the petrophysical facies log Facies_petrofisica9 (input of the 2018 Ji-Fi inversion), not from
+# the Ji-Fi inversion result (Facies_Ji_Fi*), which is never used as a label.
 FACIES7 = {2: "areia_conglomeratica", 7: "Shaly_sand", 8: "Brine_sand", 9: "Oil_sand",
            10: "Gas_sand", 12: "LNR", 13: "UNR"}
 

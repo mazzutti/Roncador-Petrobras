@@ -327,12 +327,21 @@ def score_realizations(R_, y, sw, wn, kt, tag):
     return d
 
 
+def fit_trend(Z, d, w):
+    """Weighted linear trend of each column of Z (n, 2) against d (n,) -> coefficients (2, 2) [intercept, slope]."""
+    A = np.stack([np.ones_like(d), d], 1) * np.sqrt(w)[:, None]
+    return np.linalg.lstsq(A, Z * np.sqrt(w)[:, None], rcond=None)[0]
+
+
 def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra_scores=False, y_train=None,
-        return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0):
+        return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
-    up to 400 m -> fluidJ_g*; 'idw' smooth kernel interpolation of the wells' HC fraction -> fluidI_g*)."""
+    up to 400 m -> fluidJ_g*; 'idw' smooth kernel interpolation of the wells' HC fraction -> fluidI_g*).
+    facies_trend: depth trend per facies removed before the (AI, EI) KDE of the Bayesian member, as the
+    per-facies depth trends of the Ji-Fi inversion: 'tvd' linear in TVDss per facies, 'tvdz' per facies and
+    zone, 'tbs' linear in the time below the seabed per facies."""
     zone, r, tbs = S.ZONE.values, S.R.values.astype(np.float32), S.TBS.values.astype(np.float32)
     trends = {p: Trend(S, p) for p in PROPS}
     T = np.stack([trends[p](zone, r, tbs, S.X.values, S.Y.values) for p in PROPS], 1)
@@ -383,6 +392,25 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         pg[:, [ci[c] for c in mg.classes_]] = mg.predict_proba(XG[order])
         L = np.full((len(order), nc), 1e-12)
         zo = zone[order]
+        if facies_trend:
+            dvar = (tbs.astype(float) if facies_trend == "tbs" else S.TVDSS.values.astype(float))
+            dvar = np.where(np.isfinite(dvar), dvar, np.nanmedian(dvar[tr]))
+            coef = {}
+            for c in classes:
+                mc = tr & (y == c) & np.isfinite(Zf).all(1)
+                coef[(c, None)] = fit_trend(Zf[mc], dvar[mc], wgt[mc]) if mc.sum() >= 20 else None
+                if facies_trend == "tvdz":
+                    for zz in np.unique(zone[mc]):
+                        mz = mc & (zone == zz)
+                        if mz.sum() >= 40:
+                            coef[(c, zz)] = fit_trend(Zf[mz], dvar[mz], wgt[mz])
+
+            def resid(idx, c, zz):
+                k = coef.get((c, zz)) if facies_trend == "tvdz" else None
+                k = k if k is not None else coef[(c, None)]
+                if k is None:
+                    return Zf[idx]
+                return Zf[idx] - (k[0][None] + dvar[idx][:, None] * k[1][None])
         for zz in np.unique(zo):
             ez = zo == zz
             for c in classes:
@@ -390,6 +418,12 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                 if m.sum() < 10:
                     m = tr & (y == c)
                 pts, ww = Zf[m], wgt[m]
+                if facies_trend:
+                    pts = resid(np.nonzero(m)[0], c, zz)
+                    q = resid(order[ez], c, zz)
+                    if len(pts) >= 10:
+                        L[ez, ci[c]] = gaussian_kde(pts.T, weights=ww)(q.T) + 1e-12
+                    continue
                 if gassmann_w > 0:
                     ga = (gc == c) & (wn[gi] != w) & ((zone[gi] == zz) if (tr & (zone == zz) & (y == c)).sum() >= 10 else True)
                     pts = np.vstack([pts, Za[ga]])
@@ -674,6 +708,14 @@ def main():
         return
     if "real" in args:                         # 5. realizations (FFBS) instead of the most probable class
         save(run(S, F, SE, "real", fluid_gammas=(3.0,), n_real=30))
+        return
+    if "ftrend" in args:                       # per-facies depth trends in the Bayesian member (Ji-Fi style)
+        from faciesgan_export.s11_facies_ensemble import OA_WELLS
+        ct = oa_contacts(OA_WELLS)
+        kw = dict(fluid_gammas=(3.0,), fluid_modes=("hgb", "hoa"), contacts=ct)
+        save(run(S, F, SE, "ftrend_none", **kw))
+        for ft in ("tvd", "tvdz", "tbs"):
+            save(run(S, F, SE, f"ftrend_{ft}", facies_trend=ft, **kw))
         return
     if "s11cfg" in args:                       # current s11 configuration only (e.g. on an experimental WORK)
         save(run(S, F, SE, "s11cfg", fluid_gammas=(3.0,)))

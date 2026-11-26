@@ -84,7 +84,7 @@ def fig_base_map(c):
     x, y = box(c["ils"][0], c["ils"][-1], c["xls"][0], c["xls"][-1])
     ax.fill(np.asarray(x) / 1000, np.asarray(y) / 1000, color="#0f6378", alpha=0.12)
     ax.plot(np.asarray(x) / 1000, np.asarray(y) / 1000, color="#0f6378", lw=2, label="Grade dos cubos (projeto Petrel)")
-    kinds = [("Ji-Fi (fácies do Petrel)", lambda h: h.facies == "jifi" and h.well not in outside, "o", "#e6194b"),
+    kinds = [("Fácies petrofísicas (Facies_petrofisica9)", lambda h: h.facies == "jifi" and h.well not in outside, "o", "#e6194b"),
              ("Fácies derivadas dos perfis", lambda h: h.facies != "jifi" and h.well not in outside, "s", "#4363d8"),
              ("Fora da grade (não usados)", lambda h: h.well in outside, "x", "0.35")]
     for lab, f, m, col in kinds:

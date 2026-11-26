@@ -8,7 +8,7 @@ base64), the well cylinders as compact interval lists, and the slices / meshes a
                              display smoothing, water column on/off, non-reservoir transparent/white/grey
     horizons                 LTrace horizons as lines on the planes or surfaces, fixed colour or coloured by
                              the plane property, shifted up/down
-    wells                    Ji-Fi / derived groups, FAC4 or FAC7 cylinders (follows the planes), names,
+    wells                    petrophysical / derived facies groups, FAC4 or FAC7 cylinders (follows the planes), names,
                              per-well comparison panel (section through the well + log tracks)
     view                     colours (click a swatch), vertical exaggeration, north arrow, camera reset
 
@@ -42,7 +42,7 @@ F7_DISPLAY = {2: ("Areia conglomerática", "#f58231"), 7: ("Arenito argiloso", "
 WATER_COL = F4[4][1]
 # (file, label, kind, colorscale)
 PROPS = [("fac4", "FAC4 – fácies FaciesGAN", "cat4", None),
-         ("fac7", "FAC7 – fácies Ji-Fi", "cat7", None),
+         ("fac7", "FAC7 – fácies petrofísicas (7 classes)", "cat7", None),
          ("vp", "VP (km/s)", "num", "Viridis"),
          ("vs", "VS (km/s)", "num", "Viridis"),
          ("rho", "Densidade (g/cm³)", "num", "Viridis"),
@@ -184,7 +184,7 @@ def well_data(zg):
             pz = [zg[0] - 120, zg[0]] + list(pth[zc].values) + [zg[-1]]
         else:
             px, py, pz = [x, x], [y, y], [zg[0] - 120, zg[-1]]
-        d = dict(src="Ji-Fi" if h.get("facies", "") == "jifi" else "derivada dos perfis",
+        d = dict(src="petrofísica" if h.get("facies", "") == "jifi" else "derivada dos perfis",
                  x=r4(x), y=r4(y), traj=[[r4(v) for v in px], [r4(v) for v in py], [r1(v) for v in pz]])
         f4 = C.facies7_to_4(w.FAC7.fillna(-1).values, w.SW.values)
         f7 = np.array([F7_CODES.index(int(c)) if c in F7_CODES else -1 for c in np.nan_to_num(w.FAC7.values, nan=-1)])
@@ -527,7 +527,7 @@ select { padding:4px; font:inherit; }
   </details>
   <details open><summary>Poços</summary>
     <div class="btns"><button id="wall">Todos</button><button id="wnone">Nenhum</button></div>
-    <div class="btns"><button id="wjifi">Só Ji-Fi</button><button id="wder">Só derivados</button></div>
+    <div class="btns"><button id="wjifi">Só petrofísicas</button><button id="wder">Só derivados</button></div>
     <label><input type="checkbox" id="wlab" checked> Mostrar nomes</label>
     <div id="wells"></div>
     <div class="legend" id="wlegend"></div>
@@ -999,7 +999,7 @@ function wellColors() {
   });
   if (idx.length) Plotly.restyle(gd, { facecolor: fcs }, idx);
   const sc = wellScheme(), p = pfind(sc === 7 ? 'fac7' : 'fac4'), cur = wellCur(sc);
-  if (p) $('wlegend').innerHTML = `<span></span><span class="note" style="margin:0">fácies ${sc === 7 ? 'FAC7 (Ji-Fi)' : 'FAC4'} medidas nos poços (clique na cor para mudar):</span>` +
+  if (p) $('wlegend').innerHTML = `<span></span><span class="note" style="margin:0">fácies ${sc === 7 ? 'FAC7' : 'FAC4'} medidas nos poços (clique na cor para mudar):</span>` +
     p.classes.slice(0, p.classes.length - 1).map((n, k) => `<span class="sw pick" data-pick="well" data-k="${k}" title="clique para mudar a cor" style="background:${cur(k)}"></span><span>${n}</span>`).join('');
 }
 function setWells() {
@@ -1252,7 +1252,7 @@ async function setDomain(name) {
   $('hop').oninput = () => { $('vhop').textContent = $('hop').value + '%'; Plotly.restyle(gd, { opacity: $('hop').value / 100 }, META.horizons.map(h => h.trace)); };
   $('vhop').textContent = $('hop').value + '%';
   const wl = $('wells');
-  const GROUPS = [['Ji-Fi', 'Fácies Ji-Fi (interpretação do Petrel)', 'gj'], ['derivada dos perfis', 'Fácies derivadas dos perfis', 'gd']];
+  const GROUPS = [['petrofísica', 'Fácies petrofísicas (Facies_petrofisica9)', 'gj'], ['derivada dos perfis', 'Fácies derivadas dos perfis', 'gd']];
   const syncGroups = () => GROUPS.forEach(([src, , id]) => {
     if (!$(id)) return;
     const ws_ = META.wells.filter(w => w.src === src), n = ws_.filter(w => $('w_' + w.name).checked).length;
@@ -1269,7 +1269,7 @@ async function setDomain(name) {
     META.wells.filter(w => w.src === src).forEach(w => { $('w_' + w.name).checked = e.target.checked; });
     syncGroups(); setWells(); }; });
   const only = src => { META.wells.forEach(w => { $('w_' + w.name).checked = w.src === src; }); syncGroups(); setWells(); };
-  $('wjifi').onclick = () => only('Ji-Fi');
+  $('wjifi').onclick = () => only('petrofísica');
   $('wder').onclick = () => only('derivada dos perfis');
   $('wlab').onchange = setWells;
   $('wall').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = true); syncGroups(); setWells(); };
@@ -1277,7 +1277,7 @@ async function setDomain(name) {
   $('nr').onchange = e => setNonres(e.target.value);
   $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); if (fenceOpen) drawFence(); };
   const fadd = $('fadd');
-  META.wells.forEach(w => fadd.insertAdjacentHTML('beforeend', `<option value="${w.name}">${w.name} (${w.src === 'Ji-Fi' ? 'Ji-Fi' : 'derivado'})</option>`));
+  META.wells.forEach(w => fadd.insertAdjacentHTML('beforeend', `<option value="${w.name}">${w.name} (${w.src === 'petrofísica' ? 'petrofísica' : 'derivada'})</option>`));
   fadd.onchange = () => { if (fadd.value && !fence.includes(fadd.value)) { fence.push(fadd.value); drawFenceList(); if (fenceOpen) drawFence(); } fadd.value = ''; };
   $('flist').onclick = e => { const c = e.target.closest('.chip'); if (!c) return; fence.splice(+c.dataset.k, 1); drawFenceList(); if (fenceOpen) drawFence(); };
   $('fauto').onclick = () => { fenceAuto(); if (fenceOpen) drawFence(); };

@@ -35,7 +35,7 @@ fluido (teste em poço cego: 77,6 %, mediana por poço 0,81).
 
 | Etapa | Módulo | O que faz |
 |---|---|---|
-| 1 | `s01_wells` | Base de poços: LAS, trajetória, TVDss, TWT, fácies Ji-Fi ou derivadas dos perfis |
+| 1 | `s01_wells` | Base de poços: LAS, trajetória, TVDss, TWT, fácies petrofísicas (Facies_petrofisica9) ou derivadas dos perfis |
 | 2 | `s02_seismic` | Stacks AVA na grade de modelagem (tempo) |
 | 2b | `s02b_well_tie` | Amarração poço-sísmica por sismograma sintético |
 | 3 | `s03_model` | Arcabouço estrutural e modelagem de propriedades em tempo |
@@ -76,7 +76,7 @@ git lfs pull --include="horizontes/**"      # depois, só o que precisar
 | `petrel_bridge/` | plugin Ocean para rodar workflows do Petrel a partir do Python |
 | `docs/` | documentação (GitHub Pages) e figuras |
 | `horizontes/` | horizontes LTrace (CPS-3) |
-| `wells_jifi/` | perfis LAS com as fácies Ji-Fi exportados do Petrel |
+| `wells_jifi/` | perfis LAS exportados do Petrel, com as fácies petrofísicas (Facies_petrofisica9) |
 | `faciesgan_work/roncador_wells/` | perfis, posições, marcadores e tabelas T-Z dos poços |
 | `marcadores/`, `pocos_checkshots/`, `Tabelas/` | marcadores, checkshots e tabelas tempo-profundidade |
 | `faciesgan_data/` | produtos leves: horizontes exportados, QC dos poços, visualizador completo, metadados |
