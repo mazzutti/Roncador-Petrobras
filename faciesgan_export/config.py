@@ -60,7 +60,10 @@ def _names(var, default):
 # 25/11/2026 (user decision after the s12 blind-well tests): RO330sA_t and RO330sA_b (LTrace) added inside
 # RO300 as internal zones (FAC4 76.8 -> 77.5 %, median per well 0.77 -> 0.81, shaly sand recall 20 -> 8 %).
 # The depth conversion keeps using FDM / RO300_t / RO300_b only (FRAMEWORK_FULL), as before.
-FRAMEWORK = _names("FACIESGAN_FRAMEWORK", ["FDM", "RO300_t", "RO330sA_t", "RO330sA_b", "RO300_b"])
+# Branch ksis-macae (26/11/2026): facies modelled from KSis to Macae, as the 2018 Ji-Fi inversion (zones
+# KSis -> RO300_t -> RO330sA_t -> RO330sA_b -> RO300_b -> Macae), so the RO200 sands above RO300 and the
+# RO400 sands below it are modelled instead of forced to non-reservoir. Depth conversion unchanged.
+FRAMEWORK = _names("FACIESGAN_FRAMEWORK", ["FDM", "Ksis", "RO300_t", "RO330sA_t", "RO330sA_b", "RO300_b", "Macae"])
 FRAMEWORK_FULL = _names("FACIESGAN_FRAMEWORK_FULL", ["FDM", "RO300_t", "RO300_b"] if "FACIESGAN_FRAMEWORK" not in _os.environ
                         else FRAMEWORK)
 
@@ -77,7 +80,8 @@ RESERVOIR_INTERVAL = (tuple(_os.environ["FACIESGAN_INTERVAL"].split(",")) if _os
 # deeper zones (or zones without markers) with checkshots. Marker aliases: framework horizon -> marker
 # columns tried in order (marcadores: there is no 'RO300_t' column, RO310_t is the top of the RO300
 # sequence, as in s01.MARKER_MAP).
-DEPTH_MARKER_BASE = _os.environ.get("FACIESGAN_DEPTH_MARKER_BASE", FRAMEWORK[1] if len(FRAMEWORK) > 1 else FRAMEWORK[0])
+DEPTH_MARKER_BASE = _os.environ.get("FACIESGAN_DEPTH_MARKER_BASE", "RO300_t" if "RO300_t" in FRAMEWORK_FULL
+                                    else (FRAMEWORK[1] if len(FRAMEWORK) > 1 else FRAMEWORK[0]))
 MARKER_ALIASES = {"RO300_t": ["RO300_t", "RO310_t"]}
 FAC_SUFFIX = _os.environ.get("FACIESGAN_FAC_SUFFIX", "")
 # --- Grid profile "petrel": same survey as the Petrel project roncador_04-26-resampled_Tiago
@@ -86,8 +90,9 @@ FAC_SUFFIX = _os.environ.get("FACIESGAN_FAC_SUFFIX", "")
 # Modelling 1500-4600 ms (depth conversion starts above the seafloor); export crops 2800-4500 ms.
 PETREL_GRID = None
 if _os.environ.get("FACIESGAN_GRID") == "petrel":
-    WORK = Path(r"E:\Roncador_FaciesGAN_petrelgrid\work")
-    OUT = Path(r"E:\Roncador_FaciesGAN_petrelgrid\faciesgan_data")
+    # branch ksis-macae: own folders, the main products in E:\Roncador_FaciesGAN_petrelgrid are never touched
+    WORK = Path(r"E:\Roncador_FaciesGAN_ksis\work")
+    OUT = Path(r"E:\Roncador_FaciesGAN_ksis\faciesgan_data")
     IL_MIN, IL_MAX, IL_STEP = 1882, 2532, 1
     XL_MIN, XL_MAX, XL_STEP = 4422, 6442, 2
     T_MAX = 4600.0
