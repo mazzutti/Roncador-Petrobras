@@ -3337,7 +3337,7 @@
   "z_tvdss_m": {
     "start": 1120.0,
     "step": 5.0,
-    "n": 637
+    "n": 635
   },
   "units": {
     "VP": "km/s",
@@ -3348,7 +3348,7 @@
     "VSH": "frac",
     "SEISMIC": "normalised amplitude (full stack / p99.99)"
   },
-  "seismic_norm": 0.5333620309829712,
+  "seismic_norm": 0.5333520770072937,
   "facies4": {
     "0": "nao_reservatorio",
     "1": "arenito_argiloso",
@@ -3389,10 +3389,12 @@
   "framework_horizons": [
     "FDM",
     "RO300_t",
+    "RO330sA_t",
+    "RO330sA_b",
     "RO300_b"
   ],
   "shape_sections": [
-    637,
+    635,
     1011
   ],
   "n_sections": 651
