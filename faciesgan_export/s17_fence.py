@@ -58,6 +58,17 @@ def nearest_order(pos):
     return order
 
 
+ORDERS = {"ns": lambda x, y: -y, "sn": lambda x, y: y, "we": lambda x, y: x, "ew": lambda x, y: -x,
+          "nwse": lambda x, y: x - y, "senw": lambda x, y: y - x, "swne": lambda x, y: x + y,
+          "nesw": lambda x, y: -(x + y)}
+
+
+def geo_order(pos, mode):
+    """Wells sorted by their reservoir position: ns, sn, we, ew, nwse, senw, swne, nesw."""
+    key = ORDERS[mode](pos.X.values, pos.Y.values)
+    return list(pos.index[np.argsort(key, kind="stable")])
+
+
 def fence_path(pos, order):
     """Sample points (x, y) every STEP_M along the polyline and the distance of each vertex."""
     pts, s_vert, s0 = [], [0.0], 0.0
@@ -79,7 +90,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--domain", choices=("twt", "depth"), default="twt")
     ap.add_argument("--prop", default="fac7")
-    ap.add_argument("--wells", default="", help="comma-separated well order (default: nearest-neighbour path)")
+    ap.add_argument("--wells", default="", help="comma-separated wells; with --order they are only selected, "
+                                                "otherwise this is the path order")
+    ap.add_argument("--order", default="nn", choices=["nn"] + list(ORDERS),
+                    help="nn nearest neighbour (zig-zag), ns/sn north-south, we/ew west-east, nwse/senw/swne/nesw "
+                         "diagonals")
     ap.add_argument("--pad", type=float, default=150.0, help="ms / m above and below the reservoir interval")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
@@ -101,8 +116,12 @@ def main():
     heads = pd.read_csv(C.WORK / "well_heads.csv")
     wells = pd.read_parquet(C.WORK / "wells.parquet", columns=["WELL", "X", "Y", "TVDSS", "TWT", "FAC7", "SW"])
     pos = well_positions(heads, wells)
-    order = [w.strip() for w in a.wells.split(",") if w.strip()] or nearest_order(pos)
-    order = [w for w in order if w in pos.index]
+    sel = [w.strip() for w in a.wells.split(",") if w.strip() and w.strip() in pos.index]
+    if sel and a.order == "nn" and a.wells:
+        order = sel                                           # explicit path order
+    else:
+        sub = pos.loc[sel] if sel else pos
+        order = nearest_order(sub) if a.order == "nn" else geo_order(sub, a.order)
     P, s, s_vert = fence_path(pos, order)
     il, xl = R.xy_to_ilxl(P[:, 0], P[:, 1])
     ii = np.clip(np.rint((il - ils[0]) / C.IL_STEP).astype(int), 0, len(ils) - 1)
@@ -197,7 +216,7 @@ def main():
     if cat:
         axp.legend(handles=[Patch(color=c, label=n) for c, n in zip(cols, names)], loc="lower left", fontsize=7,
                    ncol=len(cols), framealpha=0.9)
-    out = a.out or str(C.ROOT / "docs" / "figs" / f"secao_pocos_{a.prop}_{a.domain}.png")
+    out = a.out or str(C.ROOT / "docs" / "figs" / f"secao_pocos_{a.prop}_{a.domain}_{a.order}.png")
     fig.savefig(out, dpi=110)
     print("saved", out, "| order:", ",".join(order))
 

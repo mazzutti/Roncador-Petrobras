@@ -542,7 +542,14 @@ select { padding:4px; font:inherit; }
     <p class="note" style="margin:4px 0">Poços na ordem do caminho (zig-zag); clique num poço da lista para tirá-lo.</p>
     <div class="row"><select id="fadd"><option value="">+ adicionar poço ao fim…</option></select></div>
     <div id="flist" class="chips"></div>
-    <div class="btns"><button id="fauto">Ordem automática</button><button id="fclear">Limpar</button></div>
+    <div class="row"><div class="lab"><span>Ordenar os poços marcados</span></div>
+      <select id="forder"><option value="">— escolha uma ordem —</option>
+        <option value="nn">vizinho mais próximo (zig-zag)</option>
+        <option value="ns">Norte → Sul</option><option value="sn">Sul → Norte</option>
+        <option value="we">Oeste → Leste</option><option value="ew">Leste → Oeste</option>
+        <option value="nwse">Noroeste → Sudeste</option><option value="senw">Sudeste → Noroeste</option>
+        <option value="swne">Sudoeste → Nordeste</option><option value="nesw">Nordeste → Sudoeste</option></select></div>
+    <div class="btns"><button id="fclear">Limpar</button></div>
     <div class="btns"><button id="fshow">Mostrar seção</button></div>
   </details>
   <details><summary>Visualização</summary>
@@ -1093,9 +1100,21 @@ function wellXY(name) {       // reservoir position: mean of the facies interval
   for (let s = 0; s < iv.length; s += 5) { sx += iv[s]; sy += iv[s + 1]; n++; }
   return [sx / n, sy / n];
 }
+const ORDER_KEY = {           // geographic orders: sort key on the reservoir position (x east, y north, km)
+  ns: p => -p[1], sn: p => p[1], we: p => p[0], ew: p => -p[0],
+  nwse: p => p[0] - p[1], senw: p => p[1] - p[0], swne: p => p[0] + p[1], nesw: p => -(p[0] + p[1]) };
+function fenceWells() {
+  const ws = META.wells.filter(w => WELLS[DOMN][w.name] && $('w_' + w.name).checked).map(w => w.name);
+  return ws.length ? ws : META.wells.filter(w => WELLS[DOMN][w.name]).map(w => w.name);
+}
+function fenceOrder(mode) {
+  if (mode === 'nn') return fenceAuto();
+  const f = ORDER_KEY[mode];
+  fence = fenceWells().map(n => [n, f(wellXY(n))]).sort((a, b) => a[1] - b[1]).map(a => a[0]);
+  drawFenceList();
+}
 function fenceAuto() {        // nearest-neighbour path from the westernmost well (wells with data, checked)
-  let left = META.wells.filter(w => WELLS[DOMN][w.name] && $('w_' + w.name).checked).map(w => w.name);
-  if (!left.length) left = META.wells.filter(w => WELLS[DOMN][w.name]).map(w => w.name);
+  let left = fenceWells();
   let cur = left.reduce((a, b) => wellXY(b)[0] < wellXY(a)[0] ? b : a);
   const out = [cur];
   left = left.filter(n => n !== cur);
@@ -1280,7 +1299,7 @@ async function setDomain(name) {
   META.wells.forEach(w => fadd.insertAdjacentHTML('beforeend', `<option value="${w.name}">${w.name} (${w.src === 'petrofísica' ? 'petrofísica' : 'derivada'})</option>`));
   fadd.onchange = () => { if (fadd.value && !fence.includes(fadd.value)) { fence.push(fadd.value); drawFenceList(); if (fenceOpen) drawFence(); } fadd.value = ''; };
   $('flist').onclick = e => { const c = e.target.closest('.chip'); if (!c) return; fence.splice(+c.dataset.k, 1); drawFenceList(); if (fenceOpen) drawFence(); };
-  $('fauto').onclick = () => { fenceAuto(); if (fenceOpen) drawFence(); };
+  $('forder').onchange = e => { if (!e.target.value) return; fenceOrder(e.target.value); drawFence(); };
   $('fclear').onclick = () => { fence = []; drawFenceList(); closeFence(); };
   $('fshow').onclick = () => { if (fence.length < 2) fenceAuto(); drawFence(); };
   $('fclose').onclick = closeFence;
