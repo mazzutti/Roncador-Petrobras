@@ -542,7 +542,12 @@ select { padding:4px; font:inherit; }
     <p class="note" style="margin:4px 0">Poços na ordem do caminho (zig-zag); clique num poço da lista para tirá-lo.</p>
     <div class="row"><select id="fadd"><option value="">+ adicionar poço ao fim…</option></select></div>
     <div id="flist" class="chips"></div>
-    <div class="row"><div class="lab"><span>Ordenar os poços marcados</span></div>
+    <div class="row"><div class="lab"><span>Poços da seção</span></div>
+      <select id="fset"><option value="checked">marcados na lista de poços</option>
+        <option value="petrofísica">só com fácies petrofísicas (Facies_petrofisica9)</option>
+        <option value="derivada dos perfis">só com fácies derivadas dos perfis</option>
+        <option value="all">todos</option></select></div>
+    <div class="row"><div class="lab"><span>Ordenar</span></div>
       <select id="forder"><option value="">— escolha uma ordem —</option>
         <option value="nn">vizinho mais próximo (zig-zag)</option>
         <option value="ns">Norte → Sul</option><option value="sn">Sul → Norte</option>
@@ -1103,9 +1108,14 @@ function wellXY(name) {       // reservoir position: mean of the facies interval
 const ORDER_KEY = {           // geographic orders: sort key on the reservoir position (x east, y north, km)
   ns: p => -p[1], sn: p => p[1], we: p => p[0], ew: p => -p[0],
   nwse: p => p[0] - p[1], senw: p => p[1] - p[0], swne: p => p[0] + p[1], nesw: p => -(p[0] + p[1]) };
-function fenceWells() {
-  const ws = META.wells.filter(w => WELLS[DOMN][w.name] && $('w_' + w.name).checked).map(w => w.name);
-  return ws.length ? ws : META.wells.filter(w => WELLS[DOMN][w.name]).map(w => w.name);
+function fenceWells() {       // wells of the section: checked ones, one facies source, or all
+  const set = $('fset').value, has = w => !!WELLS[DOMN][w.name];
+  let ws;
+  if (set === 'all') ws = META.wells.filter(has);
+  else if (set === 'checked') ws = META.wells.filter(w => has(w) && $('w_' + w.name).checked);
+  else ws = META.wells.filter(w => has(w) && w.src === set);
+  if (!ws.length && set === 'checked') ws = META.wells.filter(has);
+  return ws.map(w => w.name);
 }
 function fenceOrder(mode) {
   if (mode === 'nn') return fenceAuto();
@@ -1300,6 +1310,10 @@ async function setDomain(name) {
   fadd.onchange = () => { if (fadd.value && !fence.includes(fadd.value)) { fence.push(fadd.value); drawFenceList(); if (fenceOpen) drawFence(); } fadd.value = ''; };
   $('flist').onclick = e => { const c = e.target.closest('.chip'); if (!c) return; fence.splice(+c.dataset.k, 1); drawFenceList(); if (fenceOpen) drawFence(); };
   $('forder').onchange = e => { if (!e.target.value) return; fenceOrder(e.target.value); drawFence(); };
+  $('fset').onchange = () => {   // new well set: re-apply the chosen order (nearest neighbour by default)
+    fenceOrder($('forder').value || 'nn');
+    if (fenceOpen || fence.length >= 2) drawFence();
+  };
   $('fclear').onclick = () => { fence = []; drawFenceList(); closeFence(); };
   $('fshow').onclick = () => { if (fence.length < 2) fenceAuto(); drawFence(); };
   $('fclose').onclick = closeFence;

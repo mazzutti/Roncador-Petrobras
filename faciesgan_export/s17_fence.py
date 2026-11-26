@@ -92,6 +92,8 @@ def main():
     ap.add_argument("--prop", default="fac7")
     ap.add_argument("--wells", default="", help="comma-separated wells; with --order they are only selected, "
                                                 "otherwise this is the path order")
+    ap.add_argument("--source", default="all", choices=("all", "petro", "derived"),
+                    help="wells with petrophysical facies (Facies_petrofisica9), derived facies, or all")
     ap.add_argument("--order", default="nn", choices=["nn"] + list(ORDERS),
                     help="nn nearest neighbour (zig-zag), ns/sn north-south, we/ew west-east, nwse/senw/swne/nesw "
                          "diagonals")
@@ -116,6 +118,9 @@ def main():
     heads = pd.read_csv(C.WORK / "well_heads.csv")
     wells = pd.read_parquet(C.WORK / "wells.parquet", columns=["WELL", "X", "Y", "TVDSS", "TWT", "FAC7", "SW"])
     pos = well_positions(heads, wells)
+    if a.source != "all":
+        src = dict(zip(heads.well, heads.get("facies", pd.Series([""] * len(heads)))))
+        pos = pos[[(src.get(n) == "jifi") == (a.source == "petro") for n in pos.index]]
     sel = [w.strip() for w in a.wells.split(",") if w.strip() and w.strip() in pos.index]
     if sel and a.order == "nn" and a.wells:
         order = sel                                           # explicit path order
@@ -216,7 +221,7 @@ def main():
     if cat:
         axp.legend(handles=[Patch(color=c, label=n) for c, n in zip(cols, names)], loc="lower left", fontsize=7,
                    ncol=len(cols), framealpha=0.9)
-    out = a.out or str(C.ROOT / "docs" / "figs" / f"secao_pocos_{a.prop}_{a.domain}_{a.order}.png")
+    out = a.out or str(C.ROOT / "docs" / "figs" / f"secao_pocos_{a.prop}_{a.domain}_{a.order}_{a.source}.png")
     fig.savefig(out, dpi=110)
     print("saved", out, "| order:", ",".join(order))
 
