@@ -53,7 +53,30 @@ HC = (9, 10)
 # ---------------------------------------------------------------------------------------------
 # data
 # ---------------------------------------------------------------------------------------------
-def load(ties_v2=None, seis_dir=None):
+SPEC_HZ = (15.0, 25.0, 35.0)
+
+
+def trace_attributes(tr, dt_ms):
+    """Thin-bed sensitive attributes of one trace (nt,): Hilbert envelope, instantaneous frequency (Hz) and
+    spectral-decomposition amplitudes at SPEC_HZ (Morlet, 3 cycles) -> (nt, 2 + len(SPEC_HZ))."""
+    from scipy.signal import fftconvolve, hilbert
+    tr = np.nan_to_num(np.asarray(tr, float))
+    a = hilbert(tr)
+    env = np.abs(a)
+    ph = np.unwrap(np.angle(a))
+    f = np.gradient(ph) / (2 * np.pi * dt_ms * 1e-3)
+    w = np.convolve(env ** 2, np.ones(5), "same") + 1e-12
+    f = np.convolve(f * env ** 2, np.ones(5), "same") / w        # envelope-weighted, smoothed
+    out = [env, np.clip(f, 0, 80)]
+    tt = np.arange(-40, 41) * dt_ms * 1e-3
+    for fc in SPEC_HZ:
+        s = 3.0 / (2 * np.pi * fc)
+        wav = np.exp(2j * np.pi * fc * tt) * np.exp(-0.5 * (tt / s) ** 2)
+        out.append(np.abs(fftconvolve(tr, wav / np.abs(wav).sum(), "same")))
+    return np.stack(out, 1)
+
+
+def load(ties_v2=None, seis_dir=None, attrs=False):
     """Well cells with seismic features (at K + TIEK), inverted features and TVDSS.
     ties_v2: {well: (shift_samples, stretch, kc)} replaces the s02b tie (TIEK varies along the well).
     seis_dir: read the seis_*.npy stacks from this folder instead of WORK (e.g. QMarine2012 on the same grid)."""
@@ -73,10 +96,13 @@ def load(ties_v2=None, seis_dir=None):
     inv = {p: np.load(C.WORK / f"time_INV_{p}.npy", mmap_mode="r") for p in INV_PROPS}
     cubes = {s: np.load((seis_dir or C.WORK) / f"seis_{s}.npy", mmap_mode="r") for s in STACKS}
     scale = {s: float(np.std(cubes[s][::8, ::8, :])) for s in STACKS}
-    rows, feats, seis = [], [], []
+    rows, feats, seis, att = [], [], [], []
     for (i, j), g in S.groupby(["I", "J"], sort=False):
         k = np.clip(g.K.values + g.TIEK.values, 0, len(ts) - 1)
         seis.append(seismic_features(cubes, scale, i, np.array([j]), k))
+        if attrs:                                   # attributes of the 3 stacks at the cell (normalised)
+            att.append(np.hstack([trace_attributes(np.asarray(cubes[s][i, j], float), C.DT)[k] /
+                                  np.array([scale[s], 40.0] + [scale[s]] * len(SPEC_HZ)) for s in STACKS]))
         kk = np.clip(k[:, None] + np.array([-1, 0, 1])[None], 0, len(ts) - 1)
         with np.errstate(all="ignore"):
             feats.append(np.stack([np.nanmean(np.log(np.asarray(inv[p][i, j])[kk]), 1) for p in INV_PROPS], 1))
@@ -85,7 +111,30 @@ def load(ties_v2=None, seis_dir=None):
     F = np.concatenate(feats)
     jz = set(np.unique(S.ZONE[S.FAC7.notna() & S.JIFI]))
     S.loc[S.FAC7.notna() & ~S.JIFI & ~S.ZONE.isin(jz), "FAC7"] = np.nan
+    if attrs:
+        return S, F, np.concatenate(seis), np.concatenate(att).astype(np.float32)
     return S, F, np.concatenate(seis)
+
+
+def thin_sand_mask(S, y, max_cells=2):
+    """Cells of sand beds (FAC4 >= 1) at most max_cells thick along each well column (consecutive KT)."""
+    y4 = np.where(np.isfinite(y), C.facies7_to_4(np.nan_to_num(y, nan=-1), S.SW.values), -1)
+    thin = np.zeros(len(S), bool)
+    for _, g in S.groupby("WELL"):
+        o = g.index.values[np.argsort(g.KT.values)]
+        kt, sand = S.KT.values[o], y4[o] >= 1
+        n, a = len(o), 0
+        while a < n:
+            if not sand[a]:
+                a += 1
+                continue
+            b = a
+            while b + 1 < n and sand[b + 1] and kt[b + 1] - kt[b] == 1:
+                b += 1
+            if b - a + 1 <= max_cells:
+                thin[o[a:b + 1]] = True
+            a = b + 1
+    return thin, y4
 
 
 # ---------------------------------------------------------------------------------------------
@@ -531,6 +580,14 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         d["well_median"] = round(float(perwell.median()), 3)
         d["wells"] = {k: round(float(x), 3) for k, x in perwell.items()}
         d["confusion"] = confusion4(p4, y4)
+        thin, yy4 = thin_sand_mask(S, y)
+        mm = np.nonzero(m)[0]
+        th, sd = thin[mm] & (y4 >= 1), (y4 >= 1)
+        d["thin_sand_cells"] = int(th.sum())
+        d["thin_as_sand"] = round(float((p4[th] >= 1).mean()), 3) if th.any() else None
+        d["thick_as_sand"] = round(float((p4[sd & ~thin[mm]] >= 1).mean()), 3)
+        print(f"{'':34s} areia fina (<= 2 células, n={int(th.sum())}) prevista como areia {d['thin_as_sand']}; "
+              f"areia espessa {d['thick_as_sand']}", flush=True)
         if extra_scores:
             # 3 classes (shaly -> non-reservoir)
             p3, y3 = np.where(p4 == 1, 0, p4), np.where(y4 == 1, 0, y4)
@@ -708,6 +765,20 @@ def main():
         return
     if "real" in args:                         # 5. realizations (FFBS) instead of the most probable class
         save(run(S, F, SE, "real", fluid_gammas=(3.0,), n_real=30))
+        return
+    if "thin" in args:                         # thin-sand detection: seismic attributes and 2012 stacks
+        import os
+        from pathlib import Path
+        from faciesgan_export.s11_facies_ensemble import OA_WELLS
+        kw = dict(fluid_gammas=(3.0,), fluid_modes=("hoa",), contacts=oa_contacts(OA_WELLS))
+        S1, F1, SE1, SA = load(attrs=True)
+        save(run(S1, F1, SE1, "thin_base", **kw))
+        save(run(S1, F1, np.hstack([SE1, SA]), "thin_attrs", **kw))
+        d12 = Path(os.environ.get("FACIESGAN_SEIS2012_DIR", r"E:\Roncador_FaciesGAN_petrelgrid\exp_q2012"))
+        if (d12 / "seis_near.npy").exists():
+            S2, F2, SE12, SA12 = load(seis_dir=d12, attrs=True)
+            save(run(S1, F1, np.hstack([SE1, SE12]), "thin_2005+2012", **kw))
+            save(run(S1, F1, np.hstack([SE1, SA, SE12, SA12]), "thin_2005+2012+attrs", **kw))
         return
     if "ftrend" in args:                       # per-facies depth trends in the Bayesian member (Ji-Fi style)
         from faciesgan_export.s11_facies_ensemble import OA_WELLS
