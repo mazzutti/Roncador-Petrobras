@@ -500,6 +500,8 @@ select { padding:4px; font:inherit; }
     <div class="row"><select id="prop"></select></div>
     <div class="row" id="nrrow"><div class="lab"><span>Não-reservatório</span></div>
       <select id="nr"><option value="none">transparente (só reservatório)</option><option value="white">branco</option><option value="gray">cinza</option></select></div>
+    <div class="row" id="nmrow"><div class="lab"><span>Fora do intervalo modelado</span></div>
+      <select id="nm"><option value="color">cor própria (não modelado)</option><option value="none">transparente</option></select></div>
     <div id="legend" class="legend"></div>
   </details>
   <details open><summary>Planos</summary>
@@ -641,13 +643,30 @@ useDomain(META.domains[0]);
 let prop = PROPS[0], data = null, nrMode = 'none', showWater = true;
 const CAM0 = JSON.parse(JSON.stringify(FIG.layout.scene.camera));   // plotly mutates the layout camera
 const NR_WHITE = '#ffffff', NR_WELL_LIGHT = '#d9d9d9';
+// facies outside the modelled interval (META.interval) are not modelled: shown with their own code / colour
+const NM = 254;               // display code of the not-modelled cells (facies properties only)
+let nmMode = 'color', NM_COLOR = '#ece6d6', IVQ = null;
+async function loadIv() {     // top / base of the modelled interval on the horizon grid (tenths)
+  const a = await hzData(META.interval[0]), b = await hzData(META.interval[1]);
+  IVQ = a && b ? [a, b] : null;
+}
+function outsideIv(fi, fj, z) {   // full-grid lateral indices, z in the domain unit
+  if (!IVQ) return false;
+  const n = Math.min(NI - 1, Math.round(fi / D0[0])) * NJ + Math.min(NJ - 1, Math.round(fj / D0[1]));
+  const a = IVQ[0][n], b = IVQ[1][n];
+  return !a || !b || z < a / 10 || z > b / 10;
+}
+function nmCode(q, fi, fj, z) {   // facies code -> NM where outside the interval (the water column is kept)
+  return (prop.kind !== 'num' && q !== prop.colors.length - 1 && outsideIv(fi, fj, z)) ? NM : q;
+}
+const catMax = () => prop.colors.length + 0.5;           // categorical colour range: classes + not-modelled slot
 const pfind = key => PROPS.find(p => p.key === key);
 let wellNR = null;            // user colour of the non-reservoir well cylinders (null = automatic)
 const STORE = 'roncador3d.colors';
 function saveColors() {
   try {
     localStorage.setItem(STORE, JSON.stringify({ props: Object.fromEntries(PROPS.filter(p => p.colors).map(p => [p.key, p.colors])),
-      hz: Object.fromEntries(META.horizons.map(h => [h.name, h.color])), wellNR }));
+      hz: Object.fromEntries(META.horizons.map(h => [h.name, h.color])), wellNR, nm: NM_COLOR }));
   } catch (e) { /* storage unavailable */ }
 }
 function loadColors() {
@@ -658,6 +677,7 @@ function loadColors() {
       s.props[p.key].forEach((c, k) => { p.colors[k] = c; }); });       // in place: the arrays are shared
     META.horizons.forEach(h => { if (s.hz && s.hz[h.name]) h.color = s.hz[h.name]; });
     if (s.wellNR) wellNR = s.wellNR;
+    if (s.nm) NM_COLOR = s.nm;
   } catch (e) { /* ignore */ }
 }
 
@@ -716,6 +736,11 @@ function onPick(el) {
       if ($('wsel').value) showWell($('wsel').value, true);
       saveColors();
     });
+  } else if (kind === 'nm') {
+    pickColor(NM_COLOR, c => {
+      NM_COLOR = c; if (nmMode !== 'color') { nmMode = 'color'; $('nm').value = 'color'; }
+      redrawFacies(); saveColors();
+    });
   } else if (kind === 'hz') {
     const h = META.horizons[k];
     pickColor(h.color, c => {
@@ -743,7 +768,7 @@ function shownColors(p) {
 const pos = [Math.floor(GI / 2), Math.floor(GJ / 2), Math.max(0, GZ.findIndex(v => v >= D.zdefault))];   // full grid
 function colorscale(p) {
   if (p.kind !== 'num') {
-    const cols = shownColors(p), n = cols.length, cs = [];
+    const cols = shownColors(p).concat([NM_COLOR]), n = cols.length, cs = [];
     cols.forEach((c, k) => { cs.push([k / n, c]); cs.push([(k + 1) / n, c]); });
     return cs;
   }
@@ -751,6 +776,7 @@ function colorscale(p) {
 }
 function value(q) {           // code -> value shown (null = empty)
   if (prop.kind !== 'num') {
+    if (q === NM) return nmMode === 'none' ? null : prop.colors.length;   // not modelled: extra colour slot
     if (!showWater && q === prop.colors.length - 1) return null;      // last class = water column
     return (nrMode === 'none' && isNonres(q)) ? null : q;
   }
@@ -801,6 +827,14 @@ function sliceArrays(axis, idxFull) {
   for (let r = 0; r < R; r++) for (let c = 0; c < Cn; c++) Q[r * Cn + c] = get(r, c);
   if (smooth) Q = prop.kind === 'num' ? meanFilter(Q, R, Cn, smooth)
                                       : modeFilter(Q, R, Cn, smooth, prop.colors.length - 2, prop.colors.length - 1);
+  if (prop.kind !== 'num' && IVQ) {
+    const [di, dj, dk] = prop.d;
+    for (let r = 0; r < R; r++) for (let c = 0; c < Cn; c++) {
+      const fi = axis === 0 ? idxFull : axis === 1 ? c * di : r * di, fj = axis === 0 ? c * dj : axis === 1 ? idxFull : c * dj;
+      const z = axis === 2 ? GZ[idxFull] : GZ[Math.min(GK - 1, r * dk)];
+      Q[r * Cn + c] = nmCode(Q[r * Cn + c], fi, fj, z);
+    }
+  }
   const X = [], Y = [], Z = [], S = [];
   for (let r = 0; r < R; r++) {
     const x = [], y = [], z = [], s = [], ze = zf(r);
@@ -816,7 +850,7 @@ function drawPlane(axis) {
   const a = sliceArrays(axis, pos[axis]);
   const upd = { x: [a.X], y: [a.Y], z: [a.Z], surfacecolor: [a.S], colorscale: [colorscale(prop)],
     reversescale: [!!prop.reverse], showscale: [prop.kind === 'num' && axis === 0],
-    cmin: [prop.kind === 'num' ? prop.lo : -0.5], cmax: [prop.kind === 'num' ? prop.hi : prop.colors.length - 0.5],
+    cmin: [prop.kind === 'num' ? prop.lo : -0.5], cmax: [prop.kind === 'num' ? prop.hi : catMax()],
     hoverinfo: [prop.kind === 'num' ? 'all' : 'skip'],
     hovertemplate: [prop.kind === 'num' ? prop.label + ': %{surfacecolor:.3f}<extra></extra>' : null],
     colorbar: [{ title: { text: prop.label, side: 'right' }, len: 0.6, thickness: 14 }] };
@@ -836,6 +870,16 @@ function drawLegend() {
     const hidden = (nrMode === 'none' && prop.nonres.includes(k)) || (!showWater && k === prop.colors.length - 1);
     el.insertAdjacentHTML('beforeend', `<span class="sw pick" data-pick="prop" data-k="${k}" title="clique para mudar a cor" style="background:${hidden ? 'transparent' : cols[k]};${hidden ? 'border-style:dashed' : ''}"></span><span>${c}${hidden ? ' (oculto)' : ''}</span>`);
   });
+  if (IVQ) {
+    const hid = nmMode === 'none';
+    el.insertAdjacentHTML('beforeend', `<span class="sw pick" data-pick="nm" data-k="0" title="clique para mudar a cor" style="background:${hid ? 'transparent' : NM_COLOR};${hid ? 'border-style:dashed' : ''}"></span><span>não modelado (fora de ${META.interval.join('–')})${hid ? ' (oculto)' : ''}</span>`);
+  }
+}
+function redrawFacies() {     // after a change of the not-modelled display
+  if (prop.kind === 'num') return;
+  drawLegend(); [0, 1, 2].forEach(drawPlane);
+  if (hzColor === 'prop') refreshHz();
+  if (fenceOpen) drawFence();
 }
 function setNonres(mode) {
   nrMode = mode;
@@ -850,6 +894,7 @@ async function setProp(key) {
   prop = pfind(key) || PROPS[0];
   data = await propData(prop.key);
   $('nrrow').style.display = prop.kind === 'num' ? 'none' : 'block';
+  $('nmrow').style.display = prop.kind === 'num' || !IVQ ? 'none' : 'block';
   drawLegend();
   [0, 1, 2].forEach(drawPlane);
   if (hzColor === 'prop') refreshHz();
@@ -869,13 +914,14 @@ async function loadHz(h) {
 function hzSample(i, j, v) {  // value of the plane property at the horizon (+ shift), null = not shown
   const fk = Math.round((v / 10 + hzOff - GZ[0]) / DZ);
   if (fk < 0 || fk >= GK) return null;
-  const [pi, pj, pk] = pidx(Math.min(GI - 1, i * D0[0]), Math.min(GJ - 1, j * D0[1]), fk);
-  return value(data[(pi * prop.n[1] + pj) * prop.n[2] + pk]);
+  const fi = Math.min(GI - 1, i * D0[0]), fj = Math.min(GJ - 1, j * D0[1]);
+  const [pi, pj, pk] = pidx(fi, fj, fk);
+  return value(nmCode(data[(pi * prop.n[1] + pj) * prop.n[2] + pk], fi, fj, GZ[fk]));
 }
 function hzStyle(h) {         // colour attributes of a horizon trace (fixed colour or plane property)
   if (hzColor === 'fixed') return { colorscale: [[0, h.color], [1, h.color]], cmin: 0, cmax: 1 };
   return { colorscale: colorscale(prop), cmin: prop.kind === 'num' ? prop.lo : -0.5,
-           cmax: prop.kind === 'num' ? prop.hi : prop.colors.length - 0.5, reversescale: !!prop.reverse };
+           cmax: prop.kind === 'num' ? prop.hi : catMax(), reversescale: !!prop.reverse };
 }
 function drawHzSurface(h) {
   if (!h.q) return;
@@ -1179,13 +1225,13 @@ async function drawFence() {
     const row = [];
     for (let m = 0; m < S.length; m++) {
       const pi = Math.min(ni - 1, Math.round(FI[m] / di)), pj = Math.min(nj - 1, Math.round(FJ[m] / dj));
-      row.push(value(data[(pi * nj + pj) * nk + k]));
+      row.push(value(nmCode(data[(pi * nj + pj) * nk + k], FI[m], FJ[m], ZY[ZY.length - 1])));
     }
     Zs.push(row);
   }
   const num = prop.kind === 'num';
   const traces = [{ type: 'heatmap', x: S, y: ZY, z: Zs, colorscale: colorscale(prop), reversescale: !!prop.reverse,
-    zmin: num ? prop.lo : -0.5, zmax: num ? prop.hi : prop.colors.length - 0.5, showscale: num,
+    zmin: num ? prop.lo : -0.5, zmax: num ? prop.hi : catMax(), showscale: num,
     colorbar: num ? { title: { text: prop.label, side: 'right' }, thickness: 12 } : undefined,
     hovertemplate: `dist %{x:.0f} m<br>${ZL} %{y:.0f} ${ZU}` + (num ? '<br>%{z:.3f}' : '') + '<extra></extra>' }];
   hzs.filter(o => o.show).forEach(o => traces.push({ type: 'scatter', mode: 'lines', x: S, y: o.z, name: o.h.name, connectgaps: false,
@@ -1252,6 +1298,7 @@ async function setDomain(name) {
   domainLabels();
   sceneAxis();
   META.horizons.forEach(h => { h.q = null; });
+  await loadIv();
   for (const h of META.horizons) if ($('h_' + h.name).checked) await loadHz(h);
   Plotly.restyle(gd, { visible: META.horizons.map(h => hzMode === 'surf' && $('h_' + h.name).checked && !!h.q) }, META.horizons.map(h => h.trace));
   await buildWells();
@@ -1322,6 +1369,7 @@ async function setDomain(name) {
   $('wall').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = true); syncGroups(); setWells(); };
   $('wnone').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = false); syncGroups(); setWells(); };
   $('nr').onchange = e => setNonres(e.target.value);
+  $('nm').onchange = e => { nmMode = e.target.value; redrawFacies(); };
   $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); if (fenceOpen) drawFence(); };
   const fadd = $('fadd');
   META.wells.forEach(w => fadd.insertAdjacentHTML('beforeend', `<option value="${w.name}">${w.name} (${w.src === 'petrofísica' ? 'petrofísica' : 'derivada'})</option>`));
@@ -1372,6 +1420,7 @@ async function setDomain(name) {
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
   sceneAxis();
+  await loadIv();
   await buildWells();
   await setProp(PROPS[0].key);
   [0, 1, 2].forEach(a => Plotly.restyle(gd, { opacity: $('op').value / 100 }, [a]));
