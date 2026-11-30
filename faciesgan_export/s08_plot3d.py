@@ -1166,8 +1166,11 @@ async function drawFence() {
     if (!q) continue;
     hzs.push({ h, show, z: FI.map((i, m) => { const v = q[Math.min(NI - 1, Math.round(i / D0[0])) * NJ + Math.min(NJ - 1, Math.round(FJ[m] / D0[1]))]; return v ? v / 10 : null; }) });
   }
-  const iv = hzs.filter(o => META.interval.includes(o.h.name)).flatMap(o => o.z.filter(v => v !== null));
-  const pad = 150, zmin = iv.length ? Math.min(...iv) - pad : GZ[0], zmax = iv.length ? Math.max(...iv) + pad : GZ[GK - 1];
+  // vertical range: the modelled interval plus every horizon chosen for the section
+  const iv = hzs.filter(o => o.show || META.interval.includes(o.h.name)).flatMap(o => o.z.filter(v => v !== null));
+  let lo = Infinity, hi = -Infinity;
+  for (const v of iv) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const pad = 150, zmin = iv.length ? Math.max(GZ[0], lo - pad) : GZ[0], zmax = iv.length ? Math.min(GZ[GK - 1], hi + pad) : GZ[GK - 1];
   const [di, dj, dk] = prop.d, [ni, nj, nk] = prop.n;
   const k0 = Math.max(0, Math.floor((zmin - GZ[0]) / (DZ * dk))), k1 = Math.min(nk - 1, Math.ceil((zmax - GZ[0]) / (DZ * dk)));
   const ZY = [], Zs = [];
