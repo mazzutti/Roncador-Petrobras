@@ -554,6 +554,9 @@ select { padding:4px; font:inherit; }
         <option value="we">Oeste → Leste</option><option value="ew">Leste → Oeste</option>
         <option value="nwse">Noroeste → Sudeste</option><option value="senw">Sudeste → Noroeste</option>
         <option value="swne">Sudoeste → Nordeste</option><option value="nesw">Nordeste → Sudoeste</option></select></div>
+    <div class="row"><div class="lab"><span>Horizontes na seção</span>
+      <span class="val"><a href="#" id="fhzall">todos</a> · <a href="#" id="fhznone">nenhum</a> · <a href="#" id="fhzfw">arcabouço</a> · <a href="#" id="fhz3d">como no 3D</a></span></div>
+      <div id="fhz" style="max-height:140px;overflow:auto"></div></div>
     <div class="btns"><button id="fclear">Limpar</button></div>
     <div class="btns"><button id="fshow">Mostrar seção</button></div>
   </details>
@@ -1154,13 +1157,14 @@ async function drawFence() {
   const dx = META.gx[1] - META.gx[0], dy = META.gy[1] - META.gy[0];
   const FI = Y.map(y => Math.max(0, Math.min(GI - 1, Math.round((y - META.gy[0]) / dy))));
   const FJ = X.map(x => Math.max(0, Math.min(GJ - 1, Math.round((x - META.gx[0]) / dx))));
-  // horizons along the fence: the interval ones + the ones switched on
+  // horizons along the fence: the ones chosen in the section panel (the interval ones are always read: they set the range)
   const hzs = [];
   for (const h of META.horizons) {
-    if (!(META.interval.includes(h.name) || $('h_' + h.name).checked)) continue;
+    const show = $('fh_' + h.name).checked;
+    if (!(META.interval.includes(h.name) || show)) continue;
     const q = await hzData(h.name);
     if (!q) continue;
-    hzs.push({ h, z: FI.map((i, m) => { const v = q[Math.min(NI - 1, Math.round(i / D0[0])) * NJ + Math.min(NJ - 1, Math.round(FJ[m] / D0[1]))]; return v ? v / 10 : null; }) });
+    hzs.push({ h, show, z: FI.map((i, m) => { const v = q[Math.min(NI - 1, Math.round(i / D0[0])) * NJ + Math.min(NJ - 1, Math.round(FJ[m] / D0[1]))]; return v ? v / 10 : null; }) });
   }
   const iv = hzs.filter(o => META.interval.includes(o.h.name)).flatMap(o => o.z.filter(v => v !== null));
   const pad = 150, zmin = iv.length ? Math.min(...iv) - pad : GZ[0], zmax = iv.length ? Math.max(...iv) + pad : GZ[GK - 1];
@@ -1181,7 +1185,7 @@ async function drawFence() {
     zmin: num ? prop.lo : -0.5, zmax: num ? prop.hi : prop.colors.length - 0.5, showscale: num,
     colorbar: num ? { title: { text: prop.label, side: 'right' }, thickness: 12 } : undefined,
     hovertemplate: `dist %{x:.0f} m<br>${ZL} %{y:.0f} ${ZU}` + (num ? '<br>%{z:.3f}' : '') + '<extra></extra>' }];
-  hzs.forEach(o => traces.push({ type: 'scatter', mode: 'lines', x: S, y: o.z, name: o.h.name, connectgaps: false,
+  hzs.filter(o => o.show).forEach(o => traces.push({ type: 'scatter', mode: 'lines', x: S, y: o.z, name: o.h.name, connectgaps: false,
     line: { color: o.h.color, width: META.interval.includes(o.h.name) ? 2 : 1.4 }, hoverinfo: 'name' }));
   // wells at their vertex: facies intervals of the scheme followed by the planes
   const sc = wellScheme(), cur = wellCur(sc), wx = [], wy = [], wcol = [];
@@ -1277,6 +1281,17 @@ async function setDomain(name) {
     hz.insertAdjacentHTML('beforeend', `<label><input type="checkbox" id="h_${h.name}"><span class="hz-sw pick" data-pick="hz" data-k="${n}" title="clique para mudar a cor" style="background:${h.color}"></span>${h.name}${h.framework ? ' <span class="note" style="margin:0">(arcabouço)</span>' : ''}</label>`);
   });
   META.horizons.forEach(h => { $('h_' + h.name).onchange = e => toggleHz(h, e.target.checked); });
+  // horizons of the well section (own selection; default: framework + interval)
+  const fhz = $('fhz');
+  META.horizons.forEach(h => {
+    fhz.insertAdjacentHTML('beforeend', `<label><input type="checkbox" id="fh_${h.name}"${h.framework || META.interval.includes(h.name) ? ' checked' : ''}><span class="hz-sw" style="background:${h.color}"></span>${h.name}</label>`);
+    $('fh_' + h.name).onchange = () => { if (fenceOpen) drawFence(); };
+  });
+  const fhzSet = f => e => { e.preventDefault(); META.horizons.forEach(h => { $('fh_' + h.name).checked = f(h); }); if (fenceOpen) drawFence(); };
+  $('fhzall').onclick = fhzSet(() => true);
+  $('fhznone').onclick = fhzSet(() => false);
+  $('fhzfw').onclick = fhzSet(h => h.framework || META.interval.includes(h.name));
+  $('fhz3d').onclick = fhzSet(h => $('h_' + h.name).checked);
   $('hzmode').onchange = e => setHzMode(e.target.value);
   $('hop').oninput = () => { $('vhop').textContent = $('hop').value + '%'; Plotly.restyle(gd, { opacity: $('hop').value / 100 }, META.horizons.map(h => h.trace)); };
   $('vhop').textContent = $('hop').value + '%';
