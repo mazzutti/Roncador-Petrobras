@@ -496,7 +496,7 @@ select { padding:4px; font:inherit; }
   <p class="note" id="note"></p>
   <div class="row"><div class="lab"><span>Domínio vertical</span></div>
     <select id="domain"></select></div>
-  <details open><summary>Propriedade</summary>
+  <details><summary>Propriedade</summary>
     <div class="row"><select id="prop"></select></div>
     <div class="row" id="nrrow"><div class="lab"><span>Não-reservatório</span></div>
       <select id="nr"><option value="none">transparente (só reservatório)</option><option value="white">branco</option><option value="gray" selected>cinza</option></select></div>
@@ -504,7 +504,7 @@ select { padding:4px; font:inherit; }
       <select id="nm"><option value="color">cor própria (não modelado)</option><option value="none">transparente</option></select></div>
     <div id="legend" class="legend"></div>
   </details>
-  <details open><summary>Planos</summary>
+  <details><summary>Planos</summary>
     <label><input type="checkbox" id="on0" checked> Inline</label>
     <div class="row"><div class="lab"><span>Inline</span><span class="val" id="v0"></span></div><input type="range" id="s0"></div>
     <label><input type="checkbox" id="on1" checked> Crossline</label>
@@ -516,7 +516,7 @@ select { padding:4px; font:inherit; }
     <label><input type="checkbox" id="water" checked> Mostrar coluna d'água <span class="note" style="margin:0">(fácies)</span></label>
     <div class="row"><div class="lab"><span>Opacidade dos planos</span><span class="val" id="vop"></span></div><input type="range" id="op" min="10" max="100" step="5" value="80"></div>
   </details>
-  <details open><summary>Horizontes</summary>
+  <details><summary>Horizontes</summary>
     <div class="row"><div class="lab"><span>Mostrar como</span></div>
       <select id="hzmode"><option value="lines">linhas nos planos inline / crossline</option><option value="surf">superfícies</option></select></div>
     <div class="row"><div class="lab"><span>Colorir por</span></div>
@@ -527,20 +527,20 @@ select { padding:4px; font:inherit; }
     <div id="hz"></div>
     <div class="row"><div class="lab"><span>Opacidade dos horizontes</span><span class="val" id="vhop"></span></div><input type="range" id="hop" min="10" max="100" step="5" value="70"></div>
   </details>
-  <details open><summary>Poços</summary>
+  <details><summary>Poços</summary>
     <div class="btns"><button id="wall">Todos</button><button id="wnone">Nenhum</button></div>
     <div class="btns"><button id="wjifi">Só petrofísicas</button><button id="wder">Só derivados</button></div>
     <label><input type="checkbox" id="wlab" checked> Mostrar nomes</label>
     <div id="wells"></div>
     <div class="legend" id="wlegend"></div>
   </details>
-  <details open><summary>Comparar poço</summary>
+  <details><summary>Comparar poço</summary>
     <div class="row"><select id="wsel"><option value="">— escolha um poço —</option></select></div>
     <label><input type="checkbox" id="wiso" checked> Mostrar só este poço no 3D</label>
     <label><input type="checkbox" id="wgo" checked> Levar os planos até o poço</label>
     <p class="note" id="wacc"></p>
   </details>
-  <details open><summary>Seção pelos poços</summary>
+  <details><summary>Seção pelos poços</summary>
     <p class="note" style="margin:4px 0">Poços na ordem do caminho (zig-zag); clique num poço da lista para tirá-lo.</p>
     <div class="row"><select id="fadd"><option value="">+ adicionar poço ao fim…</option></select></div>
     <div id="flist" class="chips"></div>
