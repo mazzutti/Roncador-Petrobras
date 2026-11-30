@@ -499,7 +499,7 @@ select { padding:4px; font:inherit; }
   <details open><summary>Propriedade</summary>
     <div class="row"><select id="prop"></select></div>
     <div class="row" id="nrrow"><div class="lab"><span>Não-reservatório</span></div>
-      <select id="nr"><option value="none">transparente (só reservatório)</option><option value="white">branco</option><option value="gray">cinza</option></select></div>
+      <select id="nr"><option value="none">transparente (só reservatório)</option><option value="white">branco</option><option value="gray" selected>cinza</option></select></div>
     <div class="row" id="nmrow"><div class="lab"><span>Fora do intervalo modelado</span></div>
       <select id="nm"><option value="color">cor própria (não modelado)</option><option value="none">transparente</option></select></div>
     <div id="legend" class="legend"></div>
@@ -640,7 +640,7 @@ function pidx(fi, fj, fk) {   // full-grid indices -> index of the shown propert
   return [Math.min(ni - 1, Math.round(fi / di)), Math.min(nj - 1, Math.round(fj / dj)), Math.min(nk - 1, Math.round(fk / dk))];
 }
 useDomain(META.domains[0]);
-let prop = PROPS[0], data = null, nrMode = 'none', showWater = true;
+let prop = PROPS[0], data = null, nrMode = 'gray', showWater = true;
 const CAM0 = JSON.parse(JSON.stringify(FIG.layout.scene.camera));   // plotly mutates the layout camera
 const NR_WHITE = '#ffffff', NR_WELL_LIGHT = '#d9d9d9';
 // facies outside the modelled interval (META.interval) are not modelled: shown with their own code / colour
@@ -1368,6 +1368,7 @@ async function setDomain(name) {
   $('wlab').onchange = setWells;
   $('wall').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = true); syncGroups(); setWells(); };
   $('wnone').onclick = () => { META.wells.forEach(w => $('w_' + w.name).checked = false); syncGroups(); setWells(); };
+  $('nr').value = nrMode; $('nm').value = nmMode;      // defaults (browsers may restore old form values)
   $('nr').onchange = e => setNonres(e.target.value);
   $('nm').onchange = e => { nmMode = e.target.value; redrawFacies(); };
   $('water').onchange = e => { showWater = e.target.checked; drawLegend(); [0, 1, 2].forEach(drawPlane); if (hzColor === 'prop') refreshHz(); if (fenceOpen) drawFence(); };
