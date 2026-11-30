@@ -880,6 +880,7 @@ function redrawFacies() {     // after a change of the not-modelled display
   drawLegend(); [0, 1, 2].forEach(drawPlane);
   if (hzColor === 'prop') refreshHz();
   if (fenceOpen) drawFence();
+  if ($('wsel').value) showWell($('wsel').value, true);
 }
 function setNonres(mode) {
   nrMode = mode;
@@ -1092,11 +1093,19 @@ async function showWell(name, noMove) {
   $('wtitle').textContent = `${name} · fácies ${wm ? wm.src : ''} · seção pelo poço (azimute ${d.az}°, poço a até ${d.perp} m da seção) · ${ZL}`;
   $('wacc').textContent = d.acc === null ? 'Acerto FAC4 poço × cubo: – (poucas amostras no intervalo)'
     : `Acerto FAC4 poço × cubo no intervalo ${META.interval.join('–')} (${ZL}): ${d.acc.toFixed(2)} (${d.n_lab} amostras)`;
+  // modelled interval along the section (d.hz): cells outside it are 'não modelado'
+  const [hT, hB] = META.interval.map(n => d.hz[n] || null);
+  const outS = (s, z) => hT && hB && (hT[s] === null || hB[s] === null || z < hT[s] || z > hB[s]);
+  const nmVal = nmMode === 'none' ? null : ncl;          // extra colour slot after the classes
   const sec = await inflate(sc === 7 ? d.sec7 : d.sec), Zs = [];
-  for (let k = 0; k < d.nz; k++) { const row = []; for (let s = 0; s < d.ns; s++) { const v = sec[s * d.nz + k]; row.push(v === 255 ? null : v); } Zs.push(row); }
-  const cs = [];
-  cols.slice(0, ncl).forEach((c, k) => { cs.push([k / ncl, c]); cs.push([(k + 1) / ncl, c]); });
-  const traces = [{ type: 'heatmap', x: d.s, y: d.z, z: Zs, colorscale: cs, zmin: -0.5, zmax: ncl - 0.5, showscale: false,
+  for (let k = 0; k < d.nz; k++) {
+    const row = [];
+    for (let s = 0; s < d.ns; s++) { const v = sec[s * d.nz + k]; row.push(v === 255 ? null : outS(s, d.z[k]) ? nmVal : v); }
+    Zs.push(row);
+  }
+  const cs = [], csc = cols.slice(0, ncl).concat([NM_COLOR]);
+  csc.forEach((c, k) => { cs.push([k / (ncl + 1), c]); cs.push([(k + 1) / (ncl + 1), c]); });
+  const traces = [{ type: 'heatmap', x: d.s, y: d.z, z: Zs, colorscale: cs, zmin: -0.5, zmax: ncl + 0.5, showscale: false,
     hovertemplate: `dist %{x:.0f} m<br>${ZL} %{y:.0f} ${ZU}<extra></extra>` }];
   META.interval.forEach((n, q) => traces.push({ type: 'scatter', mode: 'lines', x: d.s, y: d.hz[n], name: n,
     line: { color: q ? '#111111' : '#f58231', dash: 'dash', width: 1.5 }, hoverinfo: 'name' }));
@@ -1110,12 +1119,17 @@ async function showWell(name, noMove) {
     plot_bgcolor: '#f2f2f2' }, { responsive: true, displaylogo: false });
   const tr = d.tracks, nt = 2 + META.logs.length, gap = 0.012, wdt = (1 - gap * (nt - 1)) / nt, lay = {
     margin: { l: 50, r: 10, t: 28, b: 30 }, showlegend: false, yaxis: { autorange: 'reversed', title: `${ZL} (${ZU})` } };
-  const T = [], colw = f => f >= 0 ? wc(f) : '#d0d0d0', colc = f => f >= 0 ? cols[f] : '#d0d0d0';
+  // cube track: section position of each track depth = nearest trajectory sample, then the interval there
+  const sAt = z => { let b = 0; for (let m = 1; m < d.tz.length; m++) if (Math.abs(d.tz[m] - z) < Math.abs(d.tz[b] - z)) b = m; return d.sw[b]; };
+  const sIdx = sv => { let b = 0; for (let m = 1; m < d.s.length; m++) if (Math.abs(d.s[m] - sv) < Math.abs(d.s[b] - sv)) b = m; return b; };
+  const trOut = tr.z.map(z => !!outS(sIdx(sAt(z)), z));
+  const T = [], colw = f => f >= 0 ? wc(f) : '#d0d0d0';
+  const colc = (f, m) => trOut[m] ? (nmMode === 'none' ? 'rgba(0,0,0,0)' : NM_COLOR) : f >= 0 ? cols[f] : '#d0d0d0';
   const ann = [];
   (sc === 7 ? ['f7w', 'f7c'] : ['f4w', 'f4c']).forEach((key, q) => {
     const xa = 'x' + (q ? q + 1 : '');
     T.push({ type: 'bar', orientation: 'h', x: tr.z.map(() => 1), y: tr.z, base: 0, xaxis: xa, yaxis: 'y', width: ZU === 'ms' ? 2 : 1.2,
-      marker: { color: tr[key].map(q ? colc : colw), line: { width: 0 } }, hoverinfo: 'skip' });
+      marker: { color: tr[key].map((f, m) => q ? colc(f, m) : colw(f)), line: { width: 0 } }, hoverinfo: 'skip' });
     ann.push({ text: (sc === 7 ? 'FAC7' : 'FAC4') + (q ? ' cubo' : ' poço'), xref: xa + ' domain', yref: 'paper', x: 0.5, y: 1.0, yanchor: 'bottom', showarrow: false, font: { size: 11 } });
   });
   META.logs.forEach((lg, n) => {
