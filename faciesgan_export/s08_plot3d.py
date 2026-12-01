@@ -313,6 +313,61 @@ def well_compare(zg):
     return out
 
 
+def prob_blobs(sl, water, zg):
+    """Posterior probability of each FAC7 class (s11, WORK/time_FACP.npy, uint8 x 255) on the decimated grid of
+    the current domain, only inside the modelled interval (config.RESERVOIR_INTERVAL); 0..254 = 0..1, 255 =
+    outside / water. Depth: each class interpolated along depth_of_time, trace by trace."""
+    f = C.WORK / "time_FACP.npy"
+    if not f.exists():
+        print("  skip facies probabilities (no time_FACP.npy)")
+        return [], {}
+    classes = [int(c) for c in np.load(C.WORK / "facp_classes.npy")]
+    fp = np.load(f, mmap_mode="r")
+    tax = np.load(C.WORK / "axes.npy", allow_pickle=True).item()
+    ts, ils, xls = np.asarray(tax["t"], float), np.asarray(tax["il"]), np.asarray(tax["xl"])
+    rows = list(range(*sl[0].indices(fp.shape[0])))
+    cols = np.arange(fp.shape[1])[sl[1]]
+    zd = np.asarray(zg, float)[sl[2]]
+    ht, hb = (R.load_horizon(n)[np.ix_(ils[rows] - C.NHZ_IL0, xls[cols] - C.NHZ_XL0)] for n in C.RESERVOIR_INTERVAL)
+    twt = DOM["name"] == "twt"
+    dep = None if twt else np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
+    nc = len(classes)
+    q = np.full((len(rows), len(cols), len(zd), nc), 255, np.uint8)
+    for a, i in enumerate(rows):
+        P = np.asarray(fp[i])[cols].astype(np.float32) / 255.0          # (nj, nt, nc)
+        if twt:
+            v = P[:, sl[2], :]
+            T = np.broadcast_to(zd, v.shape[:2])
+        else:
+            Z = np.asarray(dep[i])[cols]
+            v = np.empty((len(cols), len(zd), nc), np.float32)
+            T = np.empty((len(cols), len(zd)))
+            for j in range(len(cols)):
+                T[j] = np.interp(zd, Z[j], ts, left=np.nan, right=np.nan)
+                for c in range(nc):
+                    v[j, :, c] = np.interp(zd, Z[j], P[j, :, c])
+        with np.errstate(invalid="ignore"):
+            inside = (T >= ht[a][:, None]) & (T <= hb[a][:, None])
+        qa = np.clip(np.rint(v * 254), 0, 254).astype(np.uint8)
+        qa[~inside] = 255
+        q[a] = qa
+    q[water] = 255
+    meta, blobs = [], {}
+    for c, code in enumerate(classes):
+        if code not in F7_DISPLAY:
+            continue
+        key = f"p{code}"
+        a = np.ascontiguousarray(q[..., c])
+        d = a.copy()
+        d[..., 1:] = (a[..., 1:].astype(np.int16) - a[..., :-1]) % 256
+        blobs[key] = pack(d)
+        meta.append(dict(key=key, label=f"P({F7_DISPLAY[code][0]}) – probabilidade s11", kind="num", prob=True,
+                         f7=F7_CODES.index(code) if code in F7_CODES else -1, cname=F7_DISPLAY[code][0],
+                         d=[s.step for s in sl], n=list(a.shape), lo=0.0, hi=1.0, colorscale="Jet", reverse=False))
+        print(f"  {key}: {len(blobs[key]) / 1e6:.1f} MB", flush=True)
+    return meta, blobs
+
+
 def build_domain(name, a, geom, il, xl, xs, ys, il_h, xl_h):
     """Everything of one vertical domain: cubes, horizons, wells, well comparison and axis metadata."""
     twt = name == "twt"
@@ -328,7 +383,11 @@ def build_domain(name, a, geom, il, xl, xs, ys, il_h, xl_h):
     print(f"== domain {name}: {DOM['zlabel']} {zg[0]:.0f}-{zg[-1]:.0f} {DOM['zunit']}", flush=True)
     sl = (slice(None, None, a.di), slice(None, None, a.dj), slice(None, None, a.dk))
     slf = (slice(None, None, a.fdi), slice(None, None, a.fdj), slice(None, None, a.fdk))
-    pmeta, pblobs = property_blobs(sl, water_mask(sl), slf, water_mask(slf))
+    wm = water_mask(sl)
+    pmeta, pblobs = property_blobs(sl, wm, slf, water_mask(slf))
+    m2, b2 = prob_blobs(sl, wm, zg)
+    pmeta += m2
+    pblobs.update(b2)
     hmeta, hblobs = horizon_blobs(il_h, xl_h, il, xl)
     wells = well_data(zg)
     wcomp = well_compare(zg)
@@ -581,6 +640,22 @@ select { padding:4px; font:inherit; }
     <label><input type="checkbox" id="ntgwells" checked> NTG dos poços no mapa</label>
     <div class="btns"><button id="ntgshow">Mostrar mapa NTG</button></div>
     <p class="note" id="ntgstat"></p>
+  </details>
+  <details><summary>Probabilidade de fácies</summary>
+    <p class="note" style="margin:4px 0">Probabilidade posterior de cada fácies FAC7 (s11), como nos mapas Ji-Fi: média ou máximo na coluna entre dois horizontes, só dentro do intervalo modelado.</p>
+    <div class="row"><div class="lab"><span>Fácies</span></div><select id="pbcls"></select></div>
+    <div class="row"><div class="lab"><span>Topo</span></div><select id="pbtop"></select></div>
+    <div class="row"><div class="lab"><span>Base</span></div><select id="pbbase"></select></div>
+    <div class="row"><div class="lab"><span>Estatística</span></div>
+      <select id="pbstat"><option value="mean" selected>média na coluna</option><option value="max">máximo na coluna</option></select></div>
+    <div class="row"><div class="lab"><span>Mapa de cores</span></div>
+      <select id="pbcs"><option value="Jet" selected>Jet</option><option value="Rainbow">Rainbow</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
+      <label><input type="checkbox" id="pbrev"> Inverter cores</label>
+      <label><input type="checkbox" id="pbfix"> Escala fixa 0–1 (senão mínimo–máximo)</label></div>
+    <label><input type="checkbox" id="pb3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
+    <label><input type="checkbox" id="pbwells" checked> Fração da fácies nos poços (perfil FAC7)</label>
+    <div class="btns"><button id="pbshow">Mostrar mapa</button><button id="pbplanes">Mostrar nos planos 3D</button></div>
+    <p class="note" id="pbstatus"></p>
   </details>
   <details><summary>Visualização</summary>
     <div class="row"><div class="lab"><span>Exagero vertical</span><span class="val" id="vex"></span></div><input type="range" id="ex" min="1" max="6" step="0.5" value="2"></div>
@@ -1328,7 +1403,7 @@ async function drawNTG() {
     if (m !== null) { dmap.push(m - v); dnet.push(nm - nv); }
   });
   busy(false);
-  ntgOpen = true;
+  ntgOpen = true; probOpen = false;
   $('npanel').style.display = 'flex';
   const lbl = spec.label, net = $('ntgmode').value === 'net';
   const V = net ? NN : Z, WV = net ? wn : wv, DM = net ? dnet : dmap, fx = net ? 1 : 2, un = net ? ' ' + ZU : '';
@@ -1360,7 +1435,93 @@ async function drawNTG() {
   }
   Plotly.Plots.resize(gd);
 }
+// ---------------------------------------------------------------- facies probability map (s11 posterior)
+let probOpen = false;
+async function drawProb() {
+  const p = pfind($('pbcls').value);
+  if (!p) { $('pbstatus').textContent = 'Sem probabilidades de fácies neste domínio (falta time_FACP).'; return; }
+  const tn = $('pbtop').value, bn = $('pbbase').value;
+  const qt = await hzData(tn), qb = await hzData(bn);
+  if (!qt || !qb) { $('pbstatus').textContent = 'Horizonte sem dados neste domínio.'; return; }
+  busy(true);
+  const d = await propData(p.key), useMax = $('pbstat').value === 'max';
+  const [di, dj, dk] = p.d, [ni, nj, nk] = p.n;
+  const Z = [], G = [], ZT = [];
+  let sum = 0, cnt = 0;
+  for (let i = 0; i < NI; i++) {
+    const rz = [], rg = [], rt = [];
+    for (let j = 0; j < NJ; j++) {
+      const n = i * NJ + j, r = ntgRange(n, qt, qb);
+      rt.push(qt[n] ? -(qt[n] / 10) : null);
+      if (!r) { rz.push(null); rg.push(null); continue; }
+      const pi = Math.min(ni - 1, Math.round(Math.min(GI - 1, i * D0[0]) / di)), pj = Math.min(nj - 1, Math.round(Math.min(GJ - 1, j * D0[1]) / dj));
+      const k0 = Math.max(0, Math.ceil((r[0] - GZ[0]) / (DZ * dk))), k1 = Math.min(nk - 1, Math.floor((r[1] - GZ[0]) / (DZ * dk)));
+      let s = 0, tot = 0, mx = 0;
+      const b0 = (pi * nj + pj) * nk;
+      for (let k = k0; k <= k1; k++) { const c = d[b0 + k]; if (c === 255) continue; const v = c / 254; tot++; s += v; if (v > mx) mx = v; }
+      const v = tot ? (useMax ? mx : s / tot) : null;
+      rz.push(v); rg.push(r[1] - r[0]);
+      if (v !== null) { sum += v; cnt++; }
+    }
+    Z.push(rz); G.push(rg); ZT.push(rt);
+  }
+  // wells: thickness fraction of this facies in the FAC7 log between the same horizons
+  const wx = [], wy = [], wv = [], wt = [], dmap = [];
+  const dyh = META.y[1] - META.y[0], dxh = META.x[1] - META.x[0];
+  if ($('pbwells').checked && p.f7 >= 0) META.wells.forEach(w => {
+    const dw = WELLS[DOMN][w.name], xy = wellXY(w.name);
+    if (!dw || !xy || !dw.iv7.length) return;
+    const i = Math.round((xy[1] - META.y[0]) / dyh), j = Math.round((xy[0] - META.x[0]) / dxh);
+    if (i < 0 || i >= NI || j < 0 || j >= NJ) return;
+    const r = ntgRange(i * NJ + j, qt, qb);
+    if (!r) return;
+    let s = 0, tot = 0;
+    for (let q = 0; q < dw.iv7.length; q += 5) {
+      const ov = Math.min(dw.iv7[q + 3], r[1]) - Math.max(dw.iv7[q + 2], r[0]);
+      if (ov <= 0) continue;
+      tot += ov; if (dw.iv7[q + 4] === p.f7) s += ov;
+    }
+    if (tot < 0.5 * (r[1] - r[0])) return;
+    const v = s / tot, m = Z[i][j];
+    wx.push(xy[0]); wy.push(xy[1]); wv.push(v);
+    wt.push(`${w.name}<br>fração no poço ${v.toFixed(2)} · mapa ${m === null ? '–' : m.toFixed(2)}<br>log cobre ${(100 * tot / (r[1] - r[0])).toFixed(0)} % do intervalo`);
+    if (m !== null) dmap.push(m - v);
+  });
+  busy(false);
+  probOpen = true; ntgOpen = false;
+  $('npanel').style.display = 'flex';
+  let vmin = 0, vmax = 1;
+  if (!$('pbfix').checked) {
+    vmin = Infinity; vmax = -Infinity;
+    const ext = x => { if (x !== null && isFinite(x)) { if (x < vmin) vmin = x; if (x > vmax) vmax = x; } };
+    Z.forEach(r => r.forEach(ext)); wv.forEach(ext);
+    if (!isFinite(vmin)) { vmin = 0; vmax = 1; }
+    if (vmax - vmin < 1e-6) { vmin = Math.max(0, vmin - 0.01); vmax += 0.01; }
+  }
+  const stat = useMax ? 'máximo' : 'média', vname = `P ${stat}`, cs = $('pbcs').value || 'Jet', rev = $('pbrev').checked;
+  const mean = cnt ? sum / cnt : NaN;
+  $('ntitle').textContent = `Probabilidade de ${p.cname} (${stat} na coluna) ${tn} → ${bn} (dentro de ${META.interval.join('–')}) · ${ZL} · média do mapa ${mean.toFixed(3)}`;
+  const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
+  const bias = dmap.length ? dmap.reduce((a, b) => a + b, 0) / dmap.length : NaN;
+  $('pbstatus').textContent = `Média do mapa ${mean.toFixed(3)}` + (wv.length ? ` · ${wv.length} poços: fração média ${wm.toFixed(3)}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(3)}` : '');
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: vmin, zmax: vmax, colorscale: cs, reversescale: rev,
+    colorbar: { title: { text: vname, side: 'right' }, thickness: 12 },
+    hovertemplate: `${vname} %{z:.3f}<br>espessura ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata:.0f} ${ZU}<extra></extra>` }];
+  if (wv.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
+    textposition: 'top center', textfont: { size: 9 }, hovertext: wt, hoverinfo: 'text',
+    marker: { size: 11, color: wv, cmin: vmin, cmax: vmax, colorscale: cs, reversescale: rev, line: { color: '#000', width: 1.2 } }, showlegend: false });
+  Plotly.react('nmap', traces, { margin: { l: 55, r: 20, t: 10, b: 40 }, plot_bgcolor: '#e5e5e5',
+    xaxis: { title: 'X (km, UTM)', constrain: 'domain' }, yaxis: { title: 'Y (km, UTM)', scaleanchor: 'x' } },
+    { responsive: true, displaylogo: false });
+  if (ntgTrace !== null) {
+    const H = hzGridXY();
+    Plotly.restyle(gd, $('pb3d').checked ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [Z], customdata: [Z], colorscale: [cs], reversescale: [rev],
+      cmin: vmin, cmax: vmax, 'colorbar.title.text': vname, hovertemplate: `${vname} %{customdata:.3f}<extra></extra>`, visible: true } : { visible: false }, [ntgTrace]);
+  }
+  Plotly.Plots.resize(gd);
+}
 function closeNTG() {
+  probOpen = false;
   ntgOpen = false; $('npanel').style.display = 'none';
   if (ntgTrace !== null) Plotly.restyle(gd, { visible: false }, [ntgTrace]);
   Plotly.Plots.resize(gd);
@@ -1403,6 +1564,7 @@ async function setDomain(name) {
   await buildWells();
   await setProp(key);
   if (ntgOpen) await drawNTG();
+  if (probOpen) await drawProb();
   if ($('wsel').value) await showWell($('wsel').value, true);
   busy(false);
 }
@@ -1492,6 +1654,20 @@ async function setDomain(name) {
   ['ntgtop', 'ntgbase', 'ntgsand', 'ntgmode', 'ntgcs', 'ntgrev', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
   $('ntgshow').onclick = drawNTG;
   $('nclose').onclick = closeNTG;
+  {
+    const pcs = META.dom[META.domains[0]].props.filter(p => p.prob), s = $('pbcls');
+    pcs.forEach(p => s.insertAdjacentHTML('beforeend', `<option value="${p.key}">${p.cname}</option>`));
+    const cg = pcs.find(p => p.key === 'p2'); if (cg) s.value = cg.key;
+    ['pbtop', 'pbbase'].forEach((id, q) => {
+      const e = $(id);
+      META.horizons.forEach(h => e.insertAdjacentHTML('beforeend', `<option value="${h.name}">${h.name}</option>`));
+      e.value = META.interval[q];
+    });
+    $('pbstat').value = 'mean'; $('pbcs').value = 'Jet'; $('pbrev').checked = false; $('pbfix').checked = false;
+    ['pbcls', 'pbtop', 'pbbase', 'pbstat', 'pbcs', 'pbrev', 'pbfix', 'pb3d', 'pbwells'].forEach(id => { $(id).onchange = () => { if (probOpen) drawProb(); }; });
+    $('pbshow').onclick = drawProb;
+    $('pbplanes').onclick = () => { const k = $('pbcls').value; if (pfind(k)) { $('prop').value = k; setProp(k); } };
+  }
   $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
   $('smooth').onchange = e => { smooth = +e.target.value; [0, 1, 2].forEach(drawPlane); };
   const setShift = v => {         // slider value: positive = up; hzOff: positive = deeper / later
