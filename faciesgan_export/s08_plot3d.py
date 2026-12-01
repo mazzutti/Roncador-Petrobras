@@ -569,7 +569,9 @@ select { padding:4px; font:inherit; }
     <div class="row"><div class="lab"><span>Topo</span></div><select id="ntgtop"></select></div>
     <div class="row"><div class="lab"><span>Base</span></div><select id="ntgbase"></select></div>
     <div class="row"><div class="lab"><span>Areia</span></div>
-      <select id="ntgsand"><option value="1">areia argilosa + areias (FAC4 ≥ 1)</option><option value="2">só areias limpas (água + HC)</option></select></div>
+      <select id="ntgsand"><option value="1">areia argilosa + areias (FAC4 ≥ 1)</option><option value="2">só areias limpas (água + HC)</option>
+        <option value="hc">só areia com HC (FAC4)</option><option value="oil">só areia com óleo (FAC7)</option>
+        <option value="gas">só areia com gás (FAC7)</option></select></div>
     <div class="row"><div class="lab"><span>Mapa de cores</span></div>
       <select id="ntgcs"><option value="Rainbow" selected>Rainbow</option><option value="Jet">Jet</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
       <label><input type="checkbox" id="ntgrev"> Inverter cores</label></div>
@@ -1259,14 +1261,24 @@ function ntgRange(n, qt, qb) {   // top / base (domain unit) of node n clipped t
   if (IVQ) { const ia = IVQ[0][n], ib = IVQ[1][n]; if (!ia || !ib) return null; zt = Math.max(zt, ia / 10); zb = Math.min(zb, ib / 10); }
   return zb > zt ? [zt, zb] : null;
 }
+function ntgSpec() {          // cube and 'sand' classes of the chosen NTG definition (class indices of that cube)
+  const v = $('ntgsand').value, byLabel = (p, s) => p.classes.findIndex(c => c.toLowerCase().includes(s));
+  if (v === 'oil' || v === 'gas') {
+    const p = pfind('fac7'), k = p ? byLabel(p, v === 'gas' ? 'gás' : 'óleo') : -1;
+    return { key: 'fac7', label: v === 'gas' ? 'areia com gás (FAC7)' : 'areia com óleo (FAC7)', test: c => c === k };
+  }
+  if (v === 'hc') return { key: 'fac4', label: 'areia com HC (FAC4)', test: c => c === 3 };
+  const m = +v;
+  return { key: 'fac4', label: m === 1 ? 'FAC4 ≥ 1' : 'areias limpas (água + HC)', test: c => c >= m && c <= 3 };
+}
 async function drawNTG() {
-  const p4 = pfind('fac4');
-  if (!p4) { $('ntgstat').textContent = 'Sem cubo FAC4 neste domínio.'; return; }
+  const spec = ntgSpec(), p4 = pfind(spec.key);
+  if (!p4) { $('ntgstat').textContent = `Sem cubo ${spec.key.toUpperCase()} neste domínio.`; return; }
   const tn = $('ntgtop').value, bn = $('ntgbase').value;
   const qt = await hzData(tn), qb = await hzData(bn);
   if (!qt || !qb) { $('ntgstat').textContent = 'Horizonte sem dados neste domínio.'; return; }
   busy(true);
-  const d4 = await propData('fac4'), minc = +$('ntgsand').value, water = p4.colors.length - 1;
+  const d4 = await propData(spec.key), water = p4.colors.length - 1, isSand = spec.test;
   const [di, dj, dk] = p4.d, [ni, nj, nk] = p4.n;
   const Z = [], G = [], ZT = [];
   let sum = 0, cnt = 0;
@@ -1280,7 +1292,7 @@ async function drawNTG() {
       const k0 = Math.max(0, Math.ceil((r[0] - GZ[0]) / (DZ * dk))), k1 = Math.min(nk - 1, Math.floor((r[1] - GZ[0]) / (DZ * dk)));
       let s = 0, tot = 0;
       const b0 = (pi * nj + pj) * nk;
-      for (let k = k0; k <= k1; k++) { const c = d4[b0 + k]; if (c === water) continue; tot++; if (c >= minc) s++; }
+      for (let k = k0; k <= k1; k++) { const c = d4[b0 + k]; if (c === water) continue; tot++; if (isSand(c)) s++; }
       const v = tot ? s / tot : null;
       rz.push(v); rg.push(r[1] - r[0]);
       if (v !== null) { sum += v; cnt++; }
@@ -1292,16 +1304,17 @@ async function drawNTG() {
   const dyh = META.y[1] - META.y[0], dxh = META.x[1] - META.x[0];
   if ($('ntgwells').checked) META.wells.forEach(w => {
     const d = WELLS[DOMN][w.name], xy = wellXY(w.name);
-    if (!d || !xy || !d.iv4.length) return;
+    const ivs = d ? (spec.key === 'fac7' ? d.iv7 : d.iv4) : null;
+    if (!d || !xy || !ivs.length) return;
     const i = Math.round((xy[1] - META.y[0]) / dyh), j = Math.round((xy[0] - META.x[0]) / dxh);
     if (i < 0 || i >= NI || j < 0 || j >= NJ) return;
     const r = ntgRange(i * NJ + j, qt, qb);
     if (!r) return;
     let s = 0, tot = 0;
-    for (let q = 0; q < d.iv4.length; q += 5) {
-      const ov = Math.min(d.iv4[q + 3], r[1]) - Math.max(d.iv4[q + 2], r[0]);
+    for (let q = 0; q < ivs.length; q += 5) {
+      const ov = Math.min(ivs[q + 3], r[1]) - Math.max(ivs[q + 2], r[0]);
       if (ov <= 0) continue;
-      tot += ov; if (d.iv4[q + 4] >= minc) s += ov;
+      tot += ov; if (isSand(ivs[q + 4])) s += ov;
     }
     if (tot < 0.5 * (r[1] - r[0])) return;               // the log must cover at least half of the interval
     const v = s / tot, m = Z[i][j];
@@ -1312,7 +1325,7 @@ async function drawNTG() {
   busy(false);
   ntgOpen = true;
   $('npanel').style.display = 'flex';
-  const lbl = minc === 1 ? 'FAC4 ≥ 1' : 'areias limpas';
+  const lbl = spec.label;
   const mean = cnt ? sum / cnt : NaN;
   $('ntitle').textContent = `NTG ${tn} → ${bn} (dentro de ${META.interval.join('–')}) · areia = ${lbl} · ${ZL} · média do mapa ${mean.toFixed(2)}`;
   const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
