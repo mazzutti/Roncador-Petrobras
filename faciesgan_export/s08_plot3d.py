@@ -574,6 +574,8 @@ select { padding:4px; font:inherit; }
       <select id="ntgsand"><option value="1">areia argilosa + areias (FAC4 ≥ 1)</option><option value="2">só areias limpas (água + HC)</option>
         <option value="hc">só areia com HC (FAC4)</option><option value="oil">só areia com óleo (FAC7)</option>
         <option value="gas">só areia com gás (FAC7)</option><option value="cong">só areia conglomerática (FAC7)</option></select></div>
+    <div class="row"><div class="lab"><span>Mostrar</span></div>
+      <select id="ntgmode"><option value="ntg" selected>NTG (fração 0–1)</option><option value="net">espessura líquida (NTG × espessura total)</option></select></div>
     <div class="row"><div class="lab"><span>Mapa de cores</span></div>
       <select id="ntgcs"><option value="Rainbow" selected>Rainbow</option><option value="Jet">Jet</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
       <label><input type="checkbox" id="ntgrev"> Inverter cores</label></div>
@@ -1336,27 +1338,27 @@ async function drawNTG() {
   busy(true);
   const d4 = await propData(spec.key), water = p4.colors.length - 1, isSand = spec.test;
   const [di, dj, dk] = p4.d, [ni, nj, nk] = p4.n;
-  const Z = [], G = [], ZT = [];
-  let sum = 0, cnt = 0;
+  const Z = [], G = [], ZT = [], NN = [];
+  let sum = 0, cnt = 0, nsum = 0;
   for (let i = 0; i < NI; i++) {
-    const rz = [], rg = [], rt = [];
+    const rz = [], rg = [], rt = [], rn = [];
     for (let j = 0; j < NJ; j++) {
       const n = i * NJ + j, r = ntgRange(n, qt, qb);
       rt.push(qt[n] ? -(qt[n] / 10) : null);
-      if (!r) { rz.push(null); rg.push(null); continue; }
+      if (!r) { rz.push(null); rg.push(null); rn.push(null); continue; }
       const pi = Math.min(ni - 1, Math.round(Math.min(GI - 1, i * D0[0]) / di)), pj = Math.min(nj - 1, Math.round(Math.min(GJ - 1, j * D0[1]) / dj));
       const k0 = Math.max(0, Math.ceil((r[0] - GZ[0]) / (DZ * dk))), k1 = Math.min(nk - 1, Math.floor((r[1] - GZ[0]) / (DZ * dk)));
       let s = 0, tot = 0;
       const b0 = (pi * nj + pj) * nk;
       for (let k = k0; k <= k1; k++) { const c = d4[b0 + k]; if (c === water) continue; tot++; if (isSand(c)) s++; }
       const v = tot ? s / tot : null;
-      rz.push(v); rg.push(r[1] - r[0]);
-      if (v !== null) { sum += v; cnt++; }
+      rz.push(v); rg.push(r[1] - r[0]); rn.push(v === null ? null : v * (r[1] - r[0]));
+      if (v !== null) { sum += v; cnt++; nsum += v * (r[1] - r[0]); }
     }
-    Z.push(rz); G.push(rg); ZT.push(rt);
+    Z.push(rz); G.push(rg); ZT.push(rt); NN.push(rn);
   }
   // wells: thickness-weighted sand fraction of the measured FAC4 intervals between the same horizons
-  const wx = [], wy = [], wv = [], wt = [], dmap = [];
+  const wx = [], wy = [], wv = [], wn = [], wt = [], dmap = [], dnet = [];
   const dyh = META.y[1] - META.y[0], dxh = META.x[1] - META.x[0];
   if ($('ntgwells').checked) META.wells.forEach(w => {
     const d = WELLS[DOMN][w.name], xy = wellXY(w.name);
@@ -1373,32 +1375,40 @@ async function drawNTG() {
       tot += ov; if (isSand(ivs[q + 4])) s += ov;
     }
     if (tot < 0.5 * (r[1] - r[0])) return;               // the log must cover at least half of the interval
-    const v = s / tot, m = Z[i][j];
-    wx.push(xy[0]); wy.push(xy[1]); wv.push(v);
-    wt.push(`${w.name}<br>NTG poço ${v.toFixed(2)} · mapa ${m === null ? '–' : m.toFixed(2)}<br>log cobre ${(100 * tot / (r[1] - r[0])).toFixed(0)} % do intervalo`);
-    if (m !== null) dmap.push(m - v);
+    const v = s / tot, m = Z[i][j], g = r[1] - r[0], nv = v * g, nm = NN[i][j];
+    wx.push(xy[0]); wy.push(xy[1]); wv.push(v); wn.push(nv);
+    wt.push(`${w.name}<br>NTG poço ${v.toFixed(2)} · mapa ${m === null ? '–' : m.toFixed(2)}` +
+      `<br>esp. líquida poço ${nv.toFixed(1)} · mapa ${nm === null ? '–' : nm.toFixed(1)} ${ZU} (total ${g.toFixed(1)} ${ZU})` +
+      `<br>log cobre ${(100 * tot / g).toFixed(0)} % do intervalo`);
+    if (m !== null) { dmap.push(m - v); dnet.push(nm - nv); }
   });
   busy(false);
   ntgOpen = true;
   $('npanel').style.display = 'flex';
-  const lbl = spec.label;
-  const mean = cnt ? sum / cnt : NaN;
-  $('ntitle').textContent = `NTG ${tn} → ${bn} (dentro de ${META.interval.join('–')}) · areia = ${lbl} · ${ZL} · média do mapa ${mean.toFixed(2)}`;
-  const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
-  const bias = dmap.length ? dmap.reduce((a, b) => a + b, 0) / dmap.length : NaN;
-  $('ntgstat').textContent = `Média do mapa ${mean.toFixed(2)}` + (wv.length ? ` · ${wv.length} poços: média ${wm.toFixed(2)}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(2)} nos poços` : '');
-  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: 0, zmax: 1, colorscale: ntgCS(), reversescale: ntgRev(),
-    colorbar: { title: { text: 'NTG', side: 'right' }, thickness: 12 },
-    hovertemplate: `NTG %{z:.2f}<br>espessura ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata:.0f} ${ZU}<extra></extra>` }];
-  if (wv.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
+  const lbl = spec.label, net = $('ntgmode').value === 'net';
+  const V = net ? NN : Z, WV = net ? wn : wv, DM = net ? dnet : dmap, fx = net ? 1 : 2, un = net ? ' ' + ZU : '';
+  let vmax = 1;
+  if (net) { vmax = 0; NN.forEach(r => r.forEach(x => { if (x !== null && x > vmax) vmax = x; })); wn.forEach(x => { if (x > vmax) vmax = x; }); vmax = vmax || 1; }
+  const vname = net ? `Esp. líquida (${ZU})` : 'NTG';
+  const mean = cnt ? (net ? nsum : sum) / cnt : NaN;
+  $('ntitle').textContent = `${net ? 'Espessura líquida' : 'NTG'} ${tn} → ${bn} (dentro de ${META.interval.join('–')}) · areia = ${lbl} · ${ZL} · média do mapa ${mean.toFixed(fx)}${un}`;
+  const wm = WV.length ? WV.reduce((a, b) => a + b, 0) / WV.length : NaN;
+  const bias = DM.length ? DM.reduce((a, b) => a + b, 0) / DM.length : NaN;
+  $('ntgstat').textContent = `Média do mapa ${mean.toFixed(fx)}${un}` + (WV.length ? ` · ${WV.length} poços: média ${wm.toFixed(fx)}${un}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(fx)}${un} nos poços` : '');
+  const CD = Z.map((r, i) => r.map((v, j) => [v, G[i][j], NN[i][j]]));
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: V, customdata: CD, zmin: 0, zmax: vmax, colorscale: ntgCS(), reversescale: ntgRev(),
+    colorbar: { title: { text: vname, side: 'right' }, thickness: 12 },
+    hovertemplate: `NTG %{customdata[0]:.2f}<br>esp. líquida %{customdata[2]:.1f} ${ZU}<br>espessura total ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata[1]:.0f} ${ZU}<extra></extra>` }];
+  if (WV.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
     textposition: 'top center', textfont: { size: 9 }, hovertext: wt, hoverinfo: 'text',
-    marker: { size: 11, color: wv, cmin: 0, cmax: 1, colorscale: ntgCS(), reversescale: ntgRev(), line: { color: '#000', width: 1.2 } }, showlegend: false });
+    marker: { size: 11, color: WV, cmin: 0, cmax: vmax, colorscale: ntgCS(), reversescale: ntgRev(), line: { color: '#000', width: 1.2 } }, showlegend: false });
   Plotly.react('nmap', traces, { margin: { l: 55, r: 20, t: 10, b: 40 }, plot_bgcolor: '#e5e5e5',
     xaxis: { title: 'X (km, UTM)', constrain: 'domain' }, yaxis: { title: 'Y (km, UTM)', scaleanchor: 'x' } },
     { responsive: true, displaylogo: false });
   if (ntgTrace !== null) {
     const on = $('ntg3d').checked, H = hzGridXY();
-    Plotly.restyle(gd, on ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [Z], customdata: [Z], colorscale: [ntgCS()], reversescale: [ntgRev()], visible: true } : { visible: false }, [ntgTrace]);
+    Plotly.restyle(gd, on ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [V], customdata: [V], colorscale: [ntgCS()], reversescale: [ntgRev()],
+      cmin: 0, cmax: vmax, 'colorbar.title.text': vname, hovertemplate: `${vname} %{customdata:.${fx}f}<extra></extra>`, visible: true } : { visible: false }, [ntgTrace]);
   }
   Plotly.Plots.resize(gd);
 }
@@ -1532,7 +1542,8 @@ async function setDomain(name) {
     s.value = META.interval[q];
   });
   $('ntgcs').value = 'Rainbow'; $('ntgrev').checked = false;      // defaults (browsers may restore old form values)
-  ['ntgtop', 'ntgbase', 'ntgsand', 'ntgcs', 'ntgrev', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
+  $('ntgmode').value = 'ntg';
+  ['ntgtop', 'ntgbase', 'ntgsand', 'ntgmode', 'ntgcs', 'ntgrev', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
   $('ntgshow').onclick = drawNTG;
   $('nclose').onclick = closeNTG;
   $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
