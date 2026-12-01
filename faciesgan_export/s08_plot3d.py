@@ -570,6 +570,9 @@ select { padding:4px; font:inherit; }
     <div class="row"><div class="lab"><span>Base</span></div><select id="ntgbase"></select></div>
     <div class="row"><div class="lab"><span>Areia</span></div>
       <select id="ntgsand"><option value="1">areia argilosa + areias (FAC4 ≥ 1)</option><option value="2">só areias limpas (água + HC)</option></select></div>
+    <div class="row"><div class="lab"><span>Mapa de cores</span></div>
+      <select id="ntgcs"><option value="Rainbow" selected>Rainbow</option><option value="Jet">Jet</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
+      <label><input type="checkbox" id="ntgrev"> Inverter cores</label></div>
     <label><input type="checkbox" id="ntg3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
     <label><input type="checkbox" id="ntgwells" checked> NTG dos poços no mapa</label>
     <div class="btns"><button id="ntgshow">Mostrar mapa NTG</button></div>
@@ -1242,7 +1245,8 @@ async function drawFence() {
   Plotly.Plots.resize(gd);
 }
 // ---------------------------------------------------------------- net-to-gross map between two horizons
-const NTG_CS = 'Rainbow';      // NTG colour map (blue = low, red = high)
+const ntgCS = () => $('ntgcs').value || 'Rainbow';      // NTG colour map (default Rainbow: blue = low, red = high)
+const ntgRev = () => $('ntgrev').checked;
 let ntgOpen = false, ntgTrace = null;
 function hzGridXY() {         // x / y grids of the horizon surfaces (shared with the horizons)
   if (!HXY) { HXY = { X: [], Y: [] }; for (let i = 0; i < NI; i++) { HXY.X.push(META.x.slice()); HXY.Y.push(new Array(NJ).fill(META.y[i])); } }
@@ -1314,18 +1318,18 @@ async function drawNTG() {
   const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
   const bias = dmap.length ? dmap.reduce((a, b) => a + b, 0) / dmap.length : NaN;
   $('ntgstat').textContent = `Média do mapa ${mean.toFixed(2)}` + (wv.length ? ` · ${wv.length} poços: média ${wm.toFixed(2)}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(2)} nos poços` : '');
-  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: 0, zmax: 1, colorscale: NTG_CS,
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: 0, zmax: 1, colorscale: ntgCS(), reversescale: ntgRev(),
     colorbar: { title: { text: 'NTG', side: 'right' }, thickness: 12 },
     hovertemplate: `NTG %{z:.2f}<br>espessura ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata:.0f} ${ZU}<extra></extra>` }];
   if (wv.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
     textposition: 'top center', textfont: { size: 9 }, hovertext: wt, hoverinfo: 'text',
-    marker: { size: 11, color: wv, cmin: 0, cmax: 1, colorscale: NTG_CS, line: { color: '#000', width: 1.2 } }, showlegend: false });
+    marker: { size: 11, color: wv, cmin: 0, cmax: 1, colorscale: ntgCS(), reversescale: ntgRev(), line: { color: '#000', width: 1.2 } }, showlegend: false });
   Plotly.react('nmap', traces, { margin: { l: 55, r: 20, t: 10, b: 40 }, plot_bgcolor: '#e5e5e5',
     xaxis: { title: 'X (km, UTM)', constrain: 'domain' }, yaxis: { title: 'Y (km, UTM)', scaleanchor: 'x' } },
     { responsive: true, displaylogo: false });
   if (ntgTrace !== null) {
     const on = $('ntg3d').checked, H = hzGridXY();
-    Plotly.restyle(gd, on ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [Z], customdata: [Z], visible: true } : { visible: false }, [ntgTrace]);
+    Plotly.restyle(gd, on ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [Z], customdata: [Z], colorscale: [ntgCS()], reversescale: [ntgRev()], visible: true } : { visible: false }, [ntgTrace]);
   }
   Plotly.Plots.resize(gd);
 }
@@ -1456,7 +1460,8 @@ async function setDomain(name) {
     META.horizons.forEach(h => s.insertAdjacentHTML('beforeend', `<option value="${h.name}">${h.name}</option>`));
     s.value = META.interval[q];
   });
-  ['ntgtop', 'ntgbase', 'ntgsand', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
+  $('ntgcs').value = 'Rainbow'; $('ntgrev').checked = false;      // defaults (browsers may restore old form values)
+  ['ntgtop', 'ntgbase', 'ntgsand', 'ntgcs', 'ntgrev', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
   $('ntgshow').onclick = drawNTG;
   $('nclose').onclick = closeNTG;
   $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
@@ -1495,7 +1500,7 @@ async function setDomain(name) {
     line: { color: '#1f3fbf', width: 6 }, marker: { size: 4, color: '#1f3fbf' } });
   ntgTrace = gd.data.length + lt.length;                 // NTG map draped on the top horizon
   lt.push({ type: 'surface', x: [[META.x[0]]], y: [[META.y[0]]], z: [[-GZ[0]]], visible: false, showlegend: false,
-    colorscale: NTG_CS, cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG' }, len: 0.45, y: 0.25, thickness: 12 },
+    colorscale: 'Rainbow', cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG' }, len: 0.45, y: 0.25, thickness: 12 },
     hovertemplate: 'NTG %{customdata:.2f}<extra></extra>' });
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
