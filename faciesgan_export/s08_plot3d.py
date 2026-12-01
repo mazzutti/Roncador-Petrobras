@@ -1297,6 +1297,7 @@ async function drawFence() {
   Plotly.Plots.resize(gd);
 }
 // ---------------------------------------------------------------- net-to-gross map between two horizons
+const NTG_CS = 'Rainbow';      // NTG colour map (blue = low, red = high)
 let ntgOpen = false, ntgTrace = null;
 function hzGridXY() {         // x / y grids of the horizon surfaces (shared with the horizons)
   if (!HXY) { HXY = { X: [], Y: [] }; for (let i = 0; i < NI; i++) { HXY.X.push(META.x.slice()); HXY.Y.push(new Array(NJ).fill(META.y[i])); } }
@@ -1368,12 +1369,12 @@ async function drawNTG() {
   const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
   const bias = dmap.length ? dmap.reduce((a, b) => a + b, 0) / dmap.length : NaN;
   $('ntgstat').textContent = `Média do mapa ${mean.toFixed(2)}` + (wv.length ? ` · ${wv.length} poços: média ${wm.toFixed(2)}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(2)} nos poços` : '');
-  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: 0, zmax: 1, colorscale: 'Viridis',
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: 0, zmax: 1, colorscale: NTG_CS,
     colorbar: { title: { text: 'NTG', side: 'right' }, thickness: 12 },
     hovertemplate: `NTG %{z:.2f}<br>espessura ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata:.0f} ${ZU}<extra></extra>` }];
   if (wv.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
     textposition: 'top center', textfont: { size: 9 }, hovertext: wt, hoverinfo: 'text',
-    marker: { size: 11, color: wv, cmin: 0, cmax: 1, colorscale: 'Viridis', line: { color: '#000', width: 1.2 } }, showlegend: false });
+    marker: { size: 11, color: wv, cmin: 0, cmax: 1, colorscale: NTG_CS, line: { color: '#000', width: 1.2 } }, showlegend: false });
   Plotly.react('nmap', traces, { margin: { l: 55, r: 20, t: 10, b: 40 }, plot_bgcolor: '#e5e5e5',
     xaxis: { title: 'X (km, UTM)', constrain: 'domain' }, yaxis: { title: 'Y (km, UTM)', scaleanchor: 'x' } },
     { responsive: true, displaylogo: false });
@@ -1551,7 +1552,7 @@ async function setDomain(name) {
     line: { color: '#1f3fbf', width: 6 }, marker: { size: 4, color: '#1f3fbf' } });
   ntgTrace = gd.data.length + lt.length;                 // NTG map draped on the top horizon
   lt.push({ type: 'surface', x: [[META.x[0]]], y: [[META.y[0]]], z: [[-GZ[0]]], visible: false, showlegend: false,
-    colorscale: 'Viridis', cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG' }, len: 0.45, y: 0.25, thickness: 12 },
+    colorscale: NTG_CS, cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG' }, len: 0.45, y: 0.25, thickness: 12 },
     hovertemplate: 'NTG %{customdata:.2f}<extra></extra>' });
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
