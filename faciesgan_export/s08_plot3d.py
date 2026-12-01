@@ -452,6 +452,10 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 #fhead { display:flex; justify-content:space-between; align-items:center; padding:4px 12px; font-size:13px; }
 #fhead button { border:none; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
 #fsec { flex:1; min-height:0; }
+#npanel { display:none; height:50vh; flex:none; border-top:1px solid var(--line); background:var(--panel); flex-direction:column; }
+#nhead { display:flex; justify-content:space-between; align-items:center; padding:4px 12px; font-size:13px; }
+#nhead button { border:none; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
+#nmap { flex:1; min-height:0; }
 .chips { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; }
 .chip { border:1px solid var(--line); border-radius:10px; padding:1px 7px; font-size:12px; cursor:pointer; background:#fff; }
 .chip:hover { border-color:#c0392b; text-decoration:line-through; }
@@ -560,6 +564,17 @@ select { padding:4px; font:inherit; }
     <div class="btns"><button id="fclear">Limpar</button></div>
     <div class="btns"><button id="fshow">Mostrar seção</button></div>
   </details>
+  <details><summary>Net-to-gross (NTG)</summary>
+    <p class="note" style="margin:4px 0">Fração de células de areia (cubo FAC4) entre dois horizontes, em cada coluna; só dentro do intervalo modelado.</p>
+    <div class="row"><div class="lab"><span>Topo</span></div><select id="ntgtop"></select></div>
+    <div class="row"><div class="lab"><span>Base</span></div><select id="ntgbase"></select></div>
+    <div class="row"><div class="lab"><span>Areia</span></div>
+      <select id="ntgsand"><option value="1">areia argilosa + areias (FAC4 ≥ 1)</option><option value="2">só areias limpas (água + HC)</option></select></div>
+    <label><input type="checkbox" id="ntg3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
+    <label><input type="checkbox" id="ntgwells" checked> NTG dos poços no mapa</label>
+    <div class="btns"><button id="ntgshow">Mostrar mapa NTG</button></div>
+    <p class="note" id="ntgstat"></p>
+  </details>
   <details><summary>Visualização</summary>
     <div class="row"><div class="lab"><span>Exagero vertical</span><span class="val" id="vex"></span></div><input type="range" id="ex" min="1" max="6" step="0.5" value="2"></div>
     <label><input type="checkbox" id="northon" checked> Mostrar seta do norte</label>
@@ -571,6 +586,7 @@ select { padding:4px; font:inherit; }
   <div id="wpanel"><div id="whead"><b id="wtitle"></b><button id="wclose" title="fechar">×</button></div>
     <div id="wbody"><div id="wsec"></div><div id="wtracks"></div></div></div>
   <div id="fpanel"><div id="fhead"><b id="ftitle"></b><button id="fclose" title="fechar">×</button></div><div id="fsec"></div></div>
+  <div id="npanel"><div id="nhead"><b id="ntitle"></b><button id="nclose" title="fechar">×</button></div><div id="nmap"></div></div>
 </div>
 </div>
 <script>
@@ -641,6 +657,11 @@ useDomain(META.domains[0]);
 let prop = PROPS[0], data = null, nrMode = 'none', showWater = true;
 const CAM0 = JSON.parse(JSON.stringify(FIG.layout.scene.camera));   // plotly mutates the layout camera
 const NR_WHITE = '#ffffff', NR_WELL_LIGHT = '#d9d9d9';
+let IVQ = null;               // top / base of the modelled interval (META.interval) on the horizon grid (tenths)
+async function loadIv() {
+  const a = await hzData(META.interval[0]), b = await hzData(META.interval[1]);
+  IVQ = a && b ? [a, b] : null;
+}
 const pfind = key => PROPS.find(p => p.key === key);
 let wellNR = null;            // user colour of the non-reservoir well cylinders (null = automatic)
 const STORE = 'roncador3d.colors';
@@ -1220,6 +1241,98 @@ async function drawFence() {
   Plotly.restyle(gd, { x: [vx], y: [vy], z: [vx.map(() => zt)], visible: true }, [fenceTrace]);
   Plotly.Plots.resize(gd);
 }
+// ---------------------------------------------------------------- net-to-gross map between two horizons
+let ntgOpen = false, ntgTrace = null;
+function hzGridXY() {         // x / y grids of the horizon surfaces (shared with the horizons)
+  if (!HXY) { HXY = { X: [], Y: [] }; for (let i = 0; i < NI; i++) { HXY.X.push(META.x.slice()); HXY.Y.push(new Array(NJ).fill(META.y[i])); } }
+  return HXY;
+}
+function ntgRange(n, qt, qb) {   // top / base (domain unit) of node n clipped to the modelled interval; null = none
+  const a = qt[n], b = qb[n];
+  if (!a || !b) return null;
+  let zt = a / 10, zb = b / 10;
+  if (IVQ) { const ia = IVQ[0][n], ib = IVQ[1][n]; if (!ia || !ib) return null; zt = Math.max(zt, ia / 10); zb = Math.min(zb, ib / 10); }
+  return zb > zt ? [zt, zb] : null;
+}
+async function drawNTG() {
+  const p4 = pfind('fac4');
+  if (!p4) { $('ntgstat').textContent = 'Sem cubo FAC4 neste domínio.'; return; }
+  const tn = $('ntgtop').value, bn = $('ntgbase').value;
+  const qt = await hzData(tn), qb = await hzData(bn);
+  if (!qt || !qb) { $('ntgstat').textContent = 'Horizonte sem dados neste domínio.'; return; }
+  busy(true);
+  const d4 = await propData('fac4'), minc = +$('ntgsand').value, water = p4.colors.length - 1;
+  const [di, dj, dk] = p4.d, [ni, nj, nk] = p4.n;
+  const Z = [], G = [], ZT = [];
+  let sum = 0, cnt = 0;
+  for (let i = 0; i < NI; i++) {
+    const rz = [], rg = [], rt = [];
+    for (let j = 0; j < NJ; j++) {
+      const n = i * NJ + j, r = ntgRange(n, qt, qb);
+      rt.push(qt[n] ? -(qt[n] / 10) : null);
+      if (!r) { rz.push(null); rg.push(null); continue; }
+      const pi = Math.min(ni - 1, Math.round(Math.min(GI - 1, i * D0[0]) / di)), pj = Math.min(nj - 1, Math.round(Math.min(GJ - 1, j * D0[1]) / dj));
+      const k0 = Math.max(0, Math.ceil((r[0] - GZ[0]) / (DZ * dk))), k1 = Math.min(nk - 1, Math.floor((r[1] - GZ[0]) / (DZ * dk)));
+      let s = 0, tot = 0;
+      const b0 = (pi * nj + pj) * nk;
+      for (let k = k0; k <= k1; k++) { const c = d4[b0 + k]; if (c === water) continue; tot++; if (c >= minc) s++; }
+      const v = tot ? s / tot : null;
+      rz.push(v); rg.push(r[1] - r[0]);
+      if (v !== null) { sum += v; cnt++; }
+    }
+    Z.push(rz); G.push(rg); ZT.push(rt);
+  }
+  // wells: thickness-weighted sand fraction of the measured FAC4 intervals between the same horizons
+  const wx = [], wy = [], wv = [], wt = [], dmap = [];
+  const dyh = META.y[1] - META.y[0], dxh = META.x[1] - META.x[0];
+  if ($('ntgwells').checked) META.wells.forEach(w => {
+    const d = WELLS[DOMN][w.name], xy = wellXY(w.name);
+    if (!d || !xy || !d.iv4.length) return;
+    const i = Math.round((xy[1] - META.y[0]) / dyh), j = Math.round((xy[0] - META.x[0]) / dxh);
+    if (i < 0 || i >= NI || j < 0 || j >= NJ) return;
+    const r = ntgRange(i * NJ + j, qt, qb);
+    if (!r) return;
+    let s = 0, tot = 0;
+    for (let q = 0; q < d.iv4.length; q += 5) {
+      const ov = Math.min(d.iv4[q + 3], r[1]) - Math.max(d.iv4[q + 2], r[0]);
+      if (ov <= 0) continue;
+      tot += ov; if (d.iv4[q + 4] >= minc) s += ov;
+    }
+    if (tot < 0.5 * (r[1] - r[0])) return;               // the log must cover at least half of the interval
+    const v = s / tot, m = Z[i][j];
+    wx.push(xy[0]); wy.push(xy[1]); wv.push(v);
+    wt.push(`${w.name}<br>NTG poço ${v.toFixed(2)} · mapa ${m === null ? '–' : m.toFixed(2)}<br>log cobre ${(100 * tot / (r[1] - r[0])).toFixed(0)} % do intervalo`);
+    if (m !== null) dmap.push(m - v);
+  });
+  busy(false);
+  ntgOpen = true;
+  $('npanel').style.display = 'flex';
+  const lbl = minc === 1 ? 'FAC4 ≥ 1' : 'areias limpas';
+  const mean = cnt ? sum / cnt : NaN;
+  $('ntitle').textContent = `NTG ${tn} → ${bn} (dentro de ${META.interval.join('–')}) · areia = ${lbl} · ${ZL} · média do mapa ${mean.toFixed(2)}`;
+  const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
+  const bias = dmap.length ? dmap.reduce((a, b) => a + b, 0) / dmap.length : NaN;
+  $('ntgstat').textContent = `Média do mapa ${mean.toFixed(2)}` + (wv.length ? ` · ${wv.length} poços: média ${wm.toFixed(2)}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(2)} nos poços` : '');
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: 0, zmax: 1, colorscale: 'Viridis',
+    colorbar: { title: { text: 'NTG', side: 'right' }, thickness: 12 },
+    hovertemplate: `NTG %{z:.2f}<br>espessura ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata:.0f} ${ZU}<extra></extra>` }];
+  if (wv.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
+    textposition: 'top center', textfont: { size: 9 }, hovertext: wt, hoverinfo: 'text',
+    marker: { size: 11, color: wv, cmin: 0, cmax: 1, colorscale: 'Viridis', line: { color: '#000', width: 1.2 } }, showlegend: false });
+  Plotly.react('nmap', traces, { margin: { l: 55, r: 20, t: 10, b: 40 }, plot_bgcolor: '#e5e5e5',
+    xaxis: { title: 'X (km, UTM)', constrain: 'domain' }, yaxis: { title: 'Y (km, UTM)', scaleanchor: 'x' } },
+    { responsive: true, displaylogo: false });
+  if (ntgTrace !== null) {
+    const on = $('ntg3d').checked, H = hzGridXY();
+    Plotly.restyle(gd, on ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [Z], customdata: [Z], visible: true } : { visible: false }, [ntgTrace]);
+  }
+  Plotly.Plots.resize(gd);
+}
+function closeNTG() {
+  ntgOpen = false; $('npanel').style.display = 'none';
+  if (ntgTrace !== null) Plotly.restyle(gd, { visible: false }, [ntgTrace]);
+  Plotly.Plots.resize(gd);
+}
 function closeFence() {
   fenceOpen = false; $('fpanel').style.display = 'none';
   Plotly.restyle(gd, { visible: false }, [fenceTrace]);
@@ -1252,10 +1365,12 @@ async function setDomain(name) {
   domainLabels();
   sceneAxis();
   META.horizons.forEach(h => { h.q = null; });
+  await loadIv();
   for (const h of META.horizons) if ($('h_' + h.name).checked) await loadHz(h);
   Plotly.restyle(gd, { visible: META.horizons.map(h => hzMode === 'surf' && $('h_' + h.name).checked && !!h.q) }, META.horizons.map(h => h.trace));
   await buildWells();
   await setProp(key);
+  if (ntgOpen) await drawNTG();
   if ($('wsel').value) await showWell($('wsel').value, true);
   busy(false);
 }
@@ -1335,6 +1450,14 @@ async function setDomain(name) {
   $('fclear').onclick = () => { fence = []; drawFenceList(); closeFence(); };
   $('fshow').onclick = () => { if (fence.length < 2) fenceAuto(); drawFence(); };
   $('fclose').onclick = closeFence;
+  ['ntgtop', 'ntgbase'].forEach((id, q) => {
+    const s = $(id);
+    META.horizons.forEach(h => s.insertAdjacentHTML('beforeend', `<option value="${h.name}">${h.name}</option>`));
+    s.value = META.interval[q];
+  });
+  ['ntgtop', 'ntgbase', 'ntgsand', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
+  $('ntgshow').onclick = drawNTG;
+  $('nclose').onclick = closeNTG;
   $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
   $('smooth').onchange = e => { smooth = +e.target.value; [0, 1, 2].forEach(drawPlane); };
   const setShift = v => {         // slider value: positive = up; hzOff: positive = deeper / later
@@ -1369,9 +1492,14 @@ async function setDomain(name) {
   fenceTrace = gd.data.length + lt.length;              // path of the well section on top of the model
   lt.push({ type: 'scatter3d', mode: 'lines+markers', x: [], y: [], z: [], visible: false, showlegend: false, hoverinfo: 'skip',
     line: { color: '#1f3fbf', width: 6 }, marker: { size: 4, color: '#1f3fbf' } });
+  ntgTrace = gd.data.length + lt.length;                 // NTG map draped on the top horizon
+  lt.push({ type: 'surface', x: [[META.x[0]]], y: [[META.y[0]]], z: [[-GZ[0]]], visible: false, showlegend: false,
+    colorscale: 'Viridis', cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG' }, len: 0.45, y: 0.25, thickness: 12 },
+    hovertemplate: 'NTG %{customdata:.2f}<extra></extra>' });
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
   sceneAxis();
+  await loadIv();
   await buildWells();
   await setProp(PROPS[0].key);
   [0, 1, 2].forEach(a => Plotly.restyle(gd, { opacity: $('op').value / 100 }, [a]));
