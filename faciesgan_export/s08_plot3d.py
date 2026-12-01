@@ -571,7 +571,7 @@ select { padding:4px; font:inherit; }
     <div class="row"><div class="lab"><span>Areia</span></div>
       <select id="ntgsand"><option value="1">areia argilosa + areias (FAC4 ≥ 1)</option><option value="2">só areias limpas (água + HC)</option>
         <option value="hc">só areia com HC (FAC4)</option><option value="oil">só areia com óleo (FAC7)</option>
-        <option value="gas">só areia com gás (FAC7)</option></select></div>
+        <option value="gas">só areia com gás (FAC7)</option><option value="cong">só areia conglomerática (FAC7)</option></select></div>
     <div class="row"><div class="lab"><span>Mapa de cores</span></div>
       <select id="ntgcs"><option value="Rainbow" selected>Rainbow</option><option value="Jet">Jet</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
       <label><input type="checkbox" id="ntgrev"> Inverter cores</label></div>
@@ -1263,9 +1263,10 @@ function ntgRange(n, qt, qb) {   // top / base (domain unit) of node n clipped t
 }
 function ntgSpec() {          // cube and 'sand' classes of the chosen NTG definition (class indices of that cube)
   const v = $('ntgsand').value, byLabel = (p, s) => p.classes.findIndex(c => c.toLowerCase().includes(s));
-  if (v === 'oil' || v === 'gas') {
-    const p = pfind('fac7'), k = p ? byLabel(p, v === 'gas' ? 'gás' : 'óleo') : -1;
-    return { key: 'fac7', label: v === 'gas' ? 'areia com gás (FAC7)' : 'areia com óleo (FAC7)', test: c => c === k };
+  const F7SEL = { oil: ['óleo', 'areia com óleo (FAC7)'], gas: ['gás', 'areia com gás (FAC7)'], cong: ['conglom', 'areia conglomerática (FAC7)'] };
+  if (F7SEL[v]) {
+    const p = pfind('fac7'), k = p ? byLabel(p, F7SEL[v][0]) : -1;
+    return { key: 'fac7', label: F7SEL[v][1], test: c => c === k };
   }
   if (v === 'hc') return { key: 'fac4', label: 'areia com HC (FAC4)', test: c => c === 3 };
   const m = +v;
