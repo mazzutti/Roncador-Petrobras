@@ -1332,8 +1332,11 @@ async function drawNTG() {
   $('npanel').style.display = 'flex';
   const lbl = spec.label, net = $('ntgmode').value === 'net';
   const V = net ? NN : Z, WV = net ? wn : wv, DM = net ? dnet : dmap, fx = net ? 1 : 2, un = net ? ' ' + ZU : '';
-  let vmax = 1;
-  if (net) { vmax = 0; NN.forEach(r => r.forEach(x => { if (x !== null && x > vmax) vmax = x; })); wn.forEach(x => { if (x > vmax) vmax = x; }); vmax = vmax || 1; }
+  let vmin = Infinity, vmax = -Infinity;          // colour range = min / max of the computed map and well values
+  const ext = x => { if (x !== null && isFinite(x)) { if (x < vmin) vmin = x; if (x > vmax) vmax = x; } };
+  V.forEach(r => r.forEach(ext)); WV.forEach(ext);
+  if (!isFinite(vmin)) { vmin = 0; vmax = 1; }
+  if (vmax - vmin < 1e-6) { vmin -= net ? 0.5 : 0.01; vmax += net ? 0.5 : 0.01; }
   const vname = net ? `Esp. líquida (${ZU})` : 'NTG';
   const mean = cnt ? (net ? nsum : sum) / cnt : NaN;
   $('ntitle').textContent = `${net ? 'Espessura líquida' : 'NTG'} ${tn} → ${bn} (dentro de ${META.interval.join('–')}) · areia = ${lbl} · ${ZL} · média do mapa ${mean.toFixed(fx)}${un}`;
@@ -1341,19 +1344,19 @@ async function drawNTG() {
   const bias = DM.length ? DM.reduce((a, b) => a + b, 0) / DM.length : NaN;
   $('ntgstat').textContent = `Média do mapa ${mean.toFixed(fx)}${un}` + (WV.length ? ` · ${WV.length} poços: média ${wm.toFixed(fx)}${un}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(fx)}${un} nos poços` : '');
   const CD = Z.map((r, i) => r.map((v, j) => [v, G[i][j], NN[i][j]]));
-  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: V, customdata: CD, zmin: 0, zmax: vmax, colorscale: ntgCS(), reversescale: ntgRev(),
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: V, customdata: CD, zmin: vmin, zmax: vmax, colorscale: ntgCS(), reversescale: ntgRev(),
     colorbar: { title: { text: vname, side: 'right' }, thickness: 12 },
     hovertemplate: `NTG %{customdata[0]:.2f}<br>esp. líquida %{customdata[2]:.1f} ${ZU}<br>espessura total ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata[1]:.0f} ${ZU}<extra></extra>` }];
   if (WV.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
     textposition: 'top center', textfont: { size: 9 }, hovertext: wt, hoverinfo: 'text',
-    marker: { size: 11, color: WV, cmin: 0, cmax: vmax, colorscale: ntgCS(), reversescale: ntgRev(), line: { color: '#000', width: 1.2 } }, showlegend: false });
+    marker: { size: 11, color: WV, cmin: vmin, cmax: vmax, colorscale: ntgCS(), reversescale: ntgRev(), line: { color: '#000', width: 1.2 } }, showlegend: false });
   Plotly.react('nmap', traces, { margin: { l: 55, r: 20, t: 10, b: 40 }, plot_bgcolor: '#e5e5e5',
     xaxis: { title: 'X (km, UTM)', constrain: 'domain' }, yaxis: { title: 'Y (km, UTM)', scaleanchor: 'x' } },
     { responsive: true, displaylogo: false });
   if (ntgTrace !== null) {
     const on = $('ntg3d').checked, H = hzGridXY();
     Plotly.restyle(gd, on ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [V], customdata: [V], colorscale: [ntgCS()], reversescale: [ntgRev()],
-      cmin: 0, cmax: vmax, 'colorbar.title.text': vname, hovertemplate: `${vname} %{customdata:.${fx}f}<extra></extra>`, visible: true } : { visible: false }, [ntgTrace]);
+      cmin: vmin, cmax: vmax, 'colorbar.title.text': vname, hovertemplate: `${vname} %{customdata:.${fx}f}<extra></extra>`, visible: true } : { visible: false }, [ntgTrace]);
   }
   Plotly.Plots.resize(gd);
 }
