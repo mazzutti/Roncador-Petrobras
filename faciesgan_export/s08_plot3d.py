@@ -654,7 +654,7 @@ select { padding:4px; font:inherit; }
     <div class="row"><div class="lab"><span>Mapa de cores</span></div>
       <select id="pbcs"><option value="Jet" selected>Jet</option><option value="Rainbow">Rainbow</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
       <label><input type="checkbox" id="pbrev"> Inverter cores</label>
-      <label><input type="checkbox" id="pbfix"> Escala fixa 0–1 (senão mínimo–máximo)</label></div>
+      <label><input type="checkbox" id="pbfix"> Escala fixa 0–1 (senão mínimo–máximo do mapa)</label></div>
     <label><input type="checkbox" id="pbsmooth" checked> Interpolar (trilinear no cubo + mapa suavizado)</label>
     <label><input type="checkbox" id="pb3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
     <label><input type="checkbox" id="pbwells" checked> Fração da fácies nos poços (perfil FAC7)</label>
@@ -1466,7 +1466,7 @@ async function drawNTG() {
   const V = net ? NN : Z, WV = net ? wn : wv, DM = net ? dnet : dmap, fx = net ? 1 : 2, un = net ? ' ' + ZU : '';
   let vmin = Infinity, vmax = -Infinity;          // colour range = min / max of the computed map and well values
   const ext = x => { if (x !== null && isFinite(x)) { if (x < vmin) vmin = x; if (x > vmax) vmax = x; } };
-  V.forEach(r => r.forEach(ext)); WV.forEach(ext);
+  V.forEach(r => r.forEach(ext));               // map only: wells outside the map range saturate
   if (!isFinite(vmin)) { vmin = 0; vmax = 1; }
   if (vmax - vmin < 1e-6) { vmin -= net ? 0.5 : 0.01; vmax += net ? 0.5 : 0.01; }
   const vname = net ? `Esp. líquida (${ZU})` : 'NTG';
@@ -1569,7 +1569,7 @@ async function drawProb() {
   if (!$('pbfix').checked) {
     vmin = Infinity; vmax = -Infinity;
     const ext = x => { if (x !== null && isFinite(x)) { if (x < vmin) vmin = x; if (x > vmax) vmax = x; } };
-    Z.forEach(r => r.forEach(ext)); wv.forEach(ext);
+    Z.forEach(r => r.forEach(ext));              // map only: the well fractions (often 0 or 1) saturate instead
     if (!isFinite(vmin)) { vmin = 0; vmax = 1; }
     if (vmax - vmin < 1e-6) { vmin = Math.max(0, vmin - 0.01); vmax += 0.01; }
   }
