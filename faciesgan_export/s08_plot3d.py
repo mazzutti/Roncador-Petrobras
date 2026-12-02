@@ -477,7 +477,7 @@ def main():
                 logs=[dict(key=k, label=l) for k, _, l in LOGS], aspect=ar, north=north,
                 d0=[a.fdi, a.fdj], gx=xs.round(5).tolist(), gy=ys.round(5).tolist(), gil=il.tolist(), gxl=xl.tolist(),
                 petrel=[C.PETREL_IL0, C.PETREL_IL_REF, C.PETREL_XL0, C.PETREL_XL_REF], well_r=a.well_radius / 1000.0,
-                domains=domains, dom=dmeta)
+                domains=domains, dom=dmeta, framework=list(C.FRAMEWORK))
     html = (TEMPLATE.replace("%%TITLE%%", a.title)
             .replace("%%PLOTLY%%", get_plotlyjs())
             .replace("%%FIG%%", fig.to_json())
@@ -645,10 +645,11 @@ select { padding:4px; font:inherit; }
   <details><summary>Probabilidade de fácies</summary>
     <p class="note" style="margin:4px 0">Probabilidade posterior de cada fácies FAC7 (s11), como nos mapas Ji-Fi: média ou máximo na coluna entre dois horizontes, só dentro do intervalo modelado.</p>
     <div class="row"><div class="lab"><span>Fácies</span></div><select id="pbcls"></select></div>
+    <div class="row"><div class="lab"><span>Zona</span></div><select id="pbzone"></select></div>
     <div class="row"><div class="lab"><span>Topo</span></div><select id="pbtop"></select></div>
     <div class="row"><div class="lab"><span>Base</span></div><select id="pbbase"></select></div>
     <div class="row"><div class="lab"><span>Estatística</span></div>
-      <select id="pbstat"><option value="mean" selected>média na coluna</option><option value="max">máximo na coluna</option></select></div>
+      <select id="pbstat"><option value="mean" selected>média na coluna</option><option value="max">máximo na coluna</option><option value="frac">fração na fácies final (FAC7) – como o "Proportion" do Ji-Fi</option></select></div>
     <div class="row"><div class="lab"><span>Mapa de cores</span></div>
       <select id="pbcs"><option value="Jet" selected>Jet</option><option value="Rainbow">Rainbow</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
       <label><input type="checkbox" id="pbrev"> Inverter cores</label>
@@ -1447,6 +1448,8 @@ async function drawProb() {
   if (!qt || !qb) { $('pbstatus').textContent = 'Horizonte sem dados neste domínio.'; return; }
   busy(true);
   const d = await propData(p.key), useMax = $('pbstat').value === 'max', interp = $('pbsmooth').checked;
+  const frac = $('pbstat').value === 'frac', p7 = pfind('fac7'), d7 = frac && p7 && p.f7 >= 0 ? await propData('fac7') : null;
+  if (frac && !d7) { busy(false); $('pbstatus').textContent = 'Sem cubo FAC7 neste domínio.'; return; }
   const [di, dj, dk] = p.d, [ni, nj, nk] = p.n;
   const Z = [], G = [], ZT = [];
   let sum = 0, cnt = 0;
@@ -1456,6 +1459,18 @@ async function drawProb() {
       const n = i * NJ + j, r = ntgRange(n, qt, qb);
       rt.push(qt[n] ? -(qt[n] / 10) : null);
       if (!r) { rz.push(null); rg.push(null); continue; }
+      if (d7) {                                    // fraction of the class in the final FAC7 column (full facies grid)
+        const [di7, dj7, dk7] = p7.d, [ni7, nj7, nk7] = p7.n, w7 = p7.colors.length - 1;
+        const qi = Math.min(ni7 - 1, Math.round(Math.min(GI - 1, i * D0[0]) / di7)), qj = Math.min(nj7 - 1, Math.round(Math.min(GJ - 1, j * D0[1]) / dj7));
+        const k0 = Math.max(0, Math.ceil((r[0] - GZ[0]) / (DZ * dk7))), k1 = Math.min(nk7 - 1, Math.floor((r[1] - GZ[0]) / (DZ * dk7)));
+        let s7 = 0, t7 = 0;
+        const b7 = (qi * nj7 + qj) * nk7;
+        for (let k = k0; k <= k1; k++) { const c = d7[b7 + k]; if (c === w7 || c >= 250) continue; t7++; if (c === p.f7) s7++; }
+        const v = t7 ? s7 / t7 : null;
+        rz.push(v); rg.push(r[1] - r[0]);
+        if (v !== null) { sum += v; cnt++; }
+        continue;
+      }
       // trilinear interpolation of the (coarser) probability cube, sampled every DZ along the column;
       // interpolation off = nearest node / sample
       let fi = Math.min(ni - 1, Math.min(GI - 1, i * D0[0]) / di), fj = Math.min(nj - 1, Math.min(GJ - 1, j * D0[1]) / dj);
@@ -1518,9 +1533,9 @@ async function drawProb() {
     if (!isFinite(vmin)) { vmin = 0; vmax = 1; }
     if (vmax - vmin < 1e-6) { vmin = Math.max(0, vmin - 0.01); vmax += 0.01; }
   }
-  const stat = useMax ? 'máximo' : 'média', vname = `P ${stat}`, cs = $('pbcs').value || 'Jet', rev = $('pbrev').checked;
+  const stat = frac ? 'fração na fácies final' : useMax ? 'máximo' : 'média', vname = frac ? 'Fração FAC7' : `P ${stat}`, cs = $('pbcs').value || 'Jet', rev = $('pbrev').checked;
   const mean = cnt ? sum / cnt : NaN;
-  $('ntitle').textContent = `Probabilidade de ${p.cname} (${stat} na coluna) ${tn} → ${bn} (dentro de ${META.interval.join('–')}) · ${ZL} · média do mapa ${mean.toFixed(3)}`;
+  $('ntitle').textContent = `${frac ? 'Proporção' : 'Probabilidade'} de ${p.cname} (${stat} na coluna) ${tn} → ${bn} (dentro de ${META.interval.join('–')}) · ${ZL} · média do mapa ${mean.toFixed(3)}`;
   const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
   const bias = dmap.length ? dmap.reduce((a, b) => a + b, 0) / dmap.length : NaN;
   $('pbstatus').textContent = `Média do mapa ${mean.toFixed(3)}` + (wv.length ? ` · ${wv.length} poços: fração média ${wm.toFixed(3)}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(3)}` : '');
@@ -1685,6 +1700,17 @@ async function setDomain(name) {
     });
     $('pbstat').value = 'mean'; $('pbcs').value = 'Jet'; $('pbrev').checked = false; $('pbfix').checked = false;
     ['pbcls', 'pbtop', 'pbbase', 'pbstat', 'pbcs', 'pbrev', 'pbfix', 'pbsmooth', 'pb3d', 'pbwells'].forEach(id => { $(id).onchange = () => { if (probOpen) drawProb(); }; });
+    const fw = META.framework || [], ia = fw.indexOf(META.interval[0]), ib = fw.indexOf(META.interval[1]), zs = $('pbzone');
+    zs.insertAdjacentHTML('beforeend', `<option value="">personalizado (topo / base abaixo)</option>`);
+    zs.insertAdjacentHTML('beforeend', `<option value="${META.interval[0]}|${META.interval[1]}">intervalo modelado: ${META.interval.join(' → ')}</option>`);
+    const za = ia >= 0 ? ia : 0, zb = ib > za ? ib : fw.length - 1;
+    for (let q = za; q < zb; q++) zs.insertAdjacentHTML('beforeend', `<option value="${fw[q]}|${fw[q + 1]}">zona ${q - za + 1}: ${fw[q]} → ${fw[q + 1]}</option>`);
+    zs.value = `${META.interval[0]}|${META.interval[1]}`;
+    zs.onchange = () => {
+      if (zs.value) { const [a, b] = zs.value.split('|'); $('pbtop').value = a; $('pbbase').value = b; }
+      if (probOpen) drawProb();
+    };
+    ['pbtop', 'pbbase'].forEach(id => $(id).addEventListener('change', () => { zs.value = ''; }));
     $('pbshow').onclick = drawProb;
     $('pbplanes').onclick = () => { const k = $('pbcls').value; if (pfind(k)) { $('prop').value = k; setProp(k); } };
   }
