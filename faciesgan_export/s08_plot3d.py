@@ -399,7 +399,7 @@ def build_domain(name, a, geom, il, xl, xs, ys, il_h, xl_h):
                 zrange=[-float(zg[-1]), -float(zg[0]) + 260.0], ztick=[float(v) for v in zt],
                 note=f"Fácies a cada {a.fdi} inlines, {a.fdj} crosslines e {a.fdk * step:.0f} {U}; demais "
                      f"propriedades a cada {a.di} inlines, {a.dj} crosslines e {a.dk * step:.0f} {U}. "
-                     f"Inline/crossline na numeração interna (Petrel entre parênteses).")
+                     f"Eixos e planos em inline/crossline do Petrel (padrão) ou X/Y UTM.")
     return meta, pblobs, hblobs, wells, wcomp, hmeta
 
 
@@ -496,50 +496,91 @@ TEMPLATE = r"""<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>%%TITLE%%</title>
 <style>
-:root { --bg:#f6f7f8; --panel:#ffffff; --fg:#1d2327; --muted:#5f6b72; --line:#d9dee2; --accent:#0f6378; }
+:root { --bg:#e9edf1; --panel:#ffffff; --soft:#f5f7f9; --fg:#1c252c; --muted:#66737c; --line:#dde3e8;
+  --accent:#0f6378; --accent-soft:#e3f0f3; --shadow:0 1px 2px #0000000d, 0 2px 10px #0000000a; --pw:340px; }
 * { box-sizing:border-box; }
-html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-#app { display:flex; height:100vh; }
-#panel { width:320px; flex:none; overflow-y:auto; background:var(--panel); border-right:1px solid var(--line); padding:14px 16px 24px; }
-#plot { flex:1; min-width:0; position:relative; display:flex; flex-direction:column; }
-#wpanel { display:none; height:48vh; flex:none; border-top:1px solid var(--line); background:var(--panel); flex-direction:column; }
-#whead { display:flex; justify-content:space-between; align-items:center; padding:4px 12px; font-size:13px; }
-#whead button { border:none; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
-#wbody { flex:1; display:flex; min-height:0; }
-#wsec { flex:1.3; min-width:0; } #wtracks { flex:1; min-width:0; }
-#fpanel { display:none; height:46vh; flex:none; border-top:1px solid var(--line); background:var(--panel); flex-direction:column; }
-#fhead { display:flex; justify-content:space-between; align-items:center; padding:4px 12px; font-size:13px; }
-#fhead button { border:none; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
-#fsec { flex:1; min-height:0; }
-#npanel { display:none; height:50vh; flex:none; border-top:1px solid var(--line); background:var(--panel); flex-direction:column; }
-#nhead { display:flex; justify-content:space-between; align-items:center; padding:4px 12px; font-size:13px; }
-#nhead button { border:none; background:none; font-size:20px; cursor:pointer; color:var(--muted); }
-#nmap { flex:1; min-height:0; }
-.chips { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; }
-.chip { border:1px solid var(--line); border-radius:10px; padding:1px 7px; font-size:12px; cursor:pointer; background:#fff; }
-.chip:hover { border-color:#c0392b; text-decoration:line-through; }
-#busy { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:#1d2327; color:#fff; padding:6px 12px; border-radius:6px; font-size:13px; display:none; z-index:5; }
-h1 { font-size:16px; margin:0 0 4px; }
-.note { color:var(--muted); font-size:12px; margin:0 0 10px; }
-details { border-top:1px solid var(--line); padding:8px 0; }
-summary { font-weight:600; cursor:pointer; padding:2px 0; }
-label { display:flex; align-items:center; gap:6px; margin:4px 0; }
-select, input[type=range] { width:100%; }
-select { padding:4px; font:inherit; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:13.5px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#app { display:flex; height:100vh; overflow:hidden; }
+#panel { width:var(--pw); flex:none; overflow-y:auto; background:var(--soft); border-right:1px solid var(--line);
+  padding:0 12px 28px; scrollbar-width:thin; transition:margin-left .2s ease; }
+#app.collapsed #panel { margin-left:calc(-1 * var(--pw)); }
+#phead { position:sticky; top:0; z-index:4; background:var(--soft); margin:0 -12px 4px; padding:12px 14px 10px;
+  border-bottom:1px solid var(--line); box-shadow:0 2px 6px #0000000a; }
+#phead .glob { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+#phead .glob .row { margin:0; }
+#phead .tools { display:flex; justify-content:space-between; margin-top:8px; font-size:12px; color:var(--muted); }
+#phead .tools a { color:var(--accent); text-decoration:none; cursor:pointer; }
+#phead .tools a:hover { text-decoration:underline; }
+h1 { font-size:15px; margin:0; letter-spacing:.1px; }
+.note { color:var(--muted); font-size:12px; margin:0 0 8px; }
+details { background:var(--panel); border:1px solid var(--line); border-radius:9px; margin:8px 0; padding:0 12px; box-shadow:var(--shadow); }
+details[open] { padding-bottom:8px; }
+summary { list-style:none; font-weight:600; cursor:pointer; padding:9px 0; display:flex; align-items:center; gap:8px; user-select:none; }
+summary::-webkit-details-marker { display:none; }
+summary::after { content:''; margin-left:auto; width:7px; height:7px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted);
+  transform:rotate(-45deg); transition:transform .15s; }
+details[open] > summary { border-bottom:1px solid var(--line); margin-bottom:6px; }
+details[open] > summary::after { transform:rotate(45deg); }
+summary:hover { color:var(--accent); }
+summary .ico { width:20px; height:20px; border-radius:5px; background:var(--accent-soft); color:var(--accent); display:inline-flex;
+  align-items:center; justify-content:center; font-size:12px; flex:none; }
+label { display:flex; align-items:center; gap:7px; margin:5px 0; cursor:pointer; }
+select { width:100%; padding:5px 8px; font:inherit; font-size:13px; color:var(--fg); background:#fff; border:1px solid var(--line); border-radius:6px; cursor:pointer; }
+select:hover { border-color:#b9c4cc; }
+select:focus-visible, input:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+input[type=checkbox], input[type=range] { accent-color:var(--accent); }
+input[type=range] { width:100%; margin:4px 0 0; cursor:pointer; }
 .row { margin:8px 0; }
-.row .lab { display:flex; justify-content:space-between; font-size:13px; }
-.row .val { color:var(--muted); font-variant-numeric:tabular-nums; }
-.legend { display:grid; grid-template-columns:14px 1fr; gap:4px 8px; align-items:center; font-size:13px; margin:6px 0; }
-.sw { width:14px; height:14px; border:1px solid #0003; border-radius:2px; }
+.row .lab { display:flex; justify-content:space-between; gap:8px; font-size:12.5px; color:#3a464e; }
+.row .val, label .val { color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px; }
+.plane { padding:6px 0 8px; border-bottom:1px dashed var(--line); }
+.plane:last-of-type { border-bottom:none; }
+.plane label { margin:0 0 4px; } .plane label .val { margin-left:auto; }
+.stepper { display:grid; grid-template-columns:24px 1fr 24px 78px; gap:5px; align-items:center; }
+.stepper input[type=range] { margin:0; }
+.stepper button { height:24px; padding:0; font-size:10px; border:1px solid var(--line); background:#fff; border-radius:5px; cursor:pointer; color:var(--muted); }
+.stepper button:hover { border-color:var(--accent); color:var(--accent); }
+.num { width:100%; padding:3px 5px; font:inherit; font-size:12.5px; font-variant-numeric:tabular-nums; border:1px solid var(--line); border-radius:5px; }
+.unit { font-size:11px; color:var(--muted); }
+.legend { display:grid; grid-template-columns:14px 1fr; gap:4px 8px; align-items:center; font-size:12.5px; margin:6px 0; }
+.sw { width:14px; height:14px; border:1px solid #0003; border-radius:3px; }
 .btns { display:flex; gap:6px; margin:6px 0; }
-.btns button { flex:1; font:inherit; font-size:12px; padding:4px; border:1px solid var(--line); background:#fff; border-radius:4px; cursor:pointer; }
-.btns button:hover { border-color:var(--accent); }
-#wells { max-height:300px; overflow-y:auto; font-size:13px; }
-#wells .wgrp { margin:6px 0 2px; font-weight:600; font-size:13px; }
+.btns button { flex:1; font:inherit; font-size:12.5px; padding:6px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; color:var(--fg); }
+.btns button:hover { border-color:var(--accent); color:var(--accent); }
+.btns button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.btns button.primary:hover { filter:brightness(1.12); color:#fff; }
+.chips { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; }
+.chip { border:1px solid var(--line); border-radius:10px; padding:1px 8px; font-size:12px; cursor:pointer; background:var(--soft); }
+.chip:hover { border-color:#c0392b; text-decoration:line-through; }
+#wells { max-height:300px; overflow-y:auto; font-size:12.5px; scrollbar-width:thin; }
+#wells .wgrp { margin:6px 0 2px; font-weight:600; font-size:12.5px; }
 #wells .wlist { columns:2; column-gap:10px; }
 #wells .wlist label { margin:2px 0; break-inside:avoid; }
-.hz-sw { width:12px; height:12px; border-radius:2px; flex:none; }
+.hz-sw { width:12px; height:12px; border-radius:3px; flex:none; }
 .pick { cursor:pointer; } .pick:hover { outline:2px solid var(--accent); outline-offset:1px; }
+#plot { flex:1; min-width:0; position:relative; display:flex; flex-direction:column; background:#fff; }
+#ovl { position:absolute; top:10px; left:10px; z-index:6; display:flex; gap:6px; }
+#ovl button { height:30px; min-width:30px; padding:0 9px; font:inherit; font-size:12.5px; border:1px solid var(--line); border-radius:7px;
+  background:#ffffffe6; box-shadow:var(--shadow); cursor:pointer; color:var(--fg); }
+#ovl button:hover { border-color:var(--accent); color:var(--accent); }
+#ovl .grp { display:flex; } #ovl .grp button { border-radius:0; margin-left:-1px; } #ovl .grp button:first-child { border-radius:7px 0 0 7px; margin-left:0; }
+#ovl .grp button:last-child { border-radius:0 7px 7px 0; }
+.bpanel { display:none; flex:none; border-top:1px solid var(--line); background:var(--panel); flex-direction:column; position:relative; box-shadow:0 -2px 8px #0000000d; }
+#wpanel { height:48vh; } #fpanel { height:46vh; } #npanel { height:50vh; }
+.grip { height:7px; cursor:ns-resize; flex:none; display:flex; justify-content:center; align-items:center; }
+.grip::before { content:''; width:44px; height:3px; border-radius:2px; background:#c5ced5; }
+.grip:hover::before { background:var(--accent); }
+.bhead { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:2px 12px 4px; font-size:13px; }
+.bhead button { border:none; background:none; font-size:20px; line-height:1; cursor:pointer; color:var(--muted); border-radius:5px; padding:0 6px; }
+.bhead button:hover { background:var(--soft); color:#c0392b; }
+#wbody { flex:1; display:flex; min-height:0; }
+#wsec { flex:1.3; min-width:0; } #wtracks { flex:1; min-width:0; }
+#fsec, #nmap { flex:1; min-height:0; }
+#busy { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:#1c252ce6; color:#fff; padding:6px 14px 6px 34px;
+  border-radius:16px; font-size:12.5px; display:none; z-index:7; box-shadow:var(--shadow); }
+#busy::before { content:''; position:absolute; left:12px; top:50%; width:12px; height:12px; margin-top:-7px; border:2px solid #fff6;
+  border-top-color:#fff; border-radius:50%; animation:spin .8s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
 #cpop { display:none; position:fixed; z-index:20; background:var(--panel); border:1px solid var(--line); border-radius:8px;
   box-shadow:0 6px 24px #0003; padding:10px; width:212px; }
 .cp-grid { display:grid; grid-template-columns:repeat(8, 1fr); gap:4px; }
@@ -549,35 +590,40 @@ select { padding:4px; font:inherit; }
 #cp-native { width:34px; height:26px; padding:0; border:1px solid var(--line); border-radius:4px; background:none; cursor:pointer; }
 #cp-hex { flex:1; min-width:0; font:12px ui-monospace, monospace; padding:4px; border:1px solid var(--line); border-radius:4px; }
 #cp-ok { font:inherit; font-size:12px; padding:4px 8px; border:1px solid var(--line); background:#fff; border-radius:4px; cursor:pointer; }
-@media (max-width:760px) { #app { flex-direction:column; height:auto; } #panel { width:100%; border-right:none; border-bottom:1px solid var(--line); } #plot { height:80vh; } }
+@media (max-width:760px) { #app { flex-direction:column; height:auto; overflow:visible; } #panel { width:100%; border-right:none; border-bottom:1px solid var(--line); }
+  #app.collapsed #panel { display:none; } #plot { height:80vh; } }
 </style>
 <script>%%PLOTLY%%</script>
 </head><body>
 <div id="app">
 <div id="panel">
-  <h1>%%TITLE%%</h1>
-  <p class="note" id="note"></p>
-  <div class="row"><div class="lab"><span>Domínio vertical</span></div>
+  <div id="phead"><h1>%%TITLE%%</h1>
+    <div class="glob">
+  <div class="row"><div class="lab"><span>Vertical</span></div>
     <select id="domain"></select></div>
-  <details open><summary>Propriedade</summary>
+  <div class="row"><div class="lab"><span>Horizontal</span></div>
+    <select id="axmode"><option value="ilxl">IL / XL (Petrel)</option><option value="utm">X / Y UTM</option></select></div>
+    </div>
+    <div class="tools"><span><a id="xall">expandir tudo</a> · <a id="xnone">recolher tudo</a></span><span title="atalhos de teclado">P painel · R câmera</span></div></div>
+  <details open><summary><span class="ico">◧</span>Propriedade</summary>
     <div class="row"><select id="prop"></select></div>
     <div class="row" id="nrrow"><div class="lab"><span>Não-reservatório</span></div>
       <select id="nr"><option value="none">transparente (só reservatório)</option><option value="white">branco</option><option value="gray">cinza</option></select></div>
     <div id="legend" class="legend"></div>
   </details>
-  <details open><summary>Planos</summary>
-    <label><input type="checkbox" id="on0" checked> Inline</label>
-    <div class="row"><div class="lab"><span>Inline</span><span class="val" id="v0"></span></div><input type="range" id="s0"></div>
-    <label><input type="checkbox" id="on1" checked> Crossline</label>
-    <div class="row"><div class="lab"><span>Crossline</span><span class="val" id="v1"></span></div><input type="range" id="s1"></div>
-    <label><input type="checkbox" id="on2" checked> <span id="on2lab">Fatia em profundidade</span></label>
-    <div class="row"><div class="lab"><span id="zlab">TVDss</span><span class="val" id="v2"></span></div><input type="range" id="s2"></div>
+  <details open><summary><span class="ico">▦</span>Planos</summary>
+    <div class="plane"><label><input type="checkbox" id="on0" checked> <b>Inline</b><span class="val" id="v0"></span></label>
+      <div class="stepper"><button data-a="0" data-d="-1" title="anterior (Shift: 10)">◀</button><input type="range" id="s0"><button data-a="0" data-d="1" title="próximo (Shift: 10)">▶</button><input type="number" class="num" id="n0" title="digite o número e tecle Enter"></div></div>
+    <div class="plane"><label><input type="checkbox" id="on1" checked> <b>Crossline</b><span class="val" id="v1"></span></label>
+      <div class="stepper"><button data-a="1" data-d="-1" title="anterior (Shift: 10)">◀</button><input type="range" id="s1"><button data-a="1" data-d="1" title="próximo (Shift: 10)">▶</button><input type="number" class="num" id="n1" title="digite o número e tecle Enter"></div></div>
+    <div class="plane"><label><input type="checkbox" id="on2" checked> <b><span id="on2lab">Fatia em profundidade</span> <span class="unit" id="zlab">TVDss</span></b><span class="val" id="v2"></span></label>
+      <div class="stepper"><button data-a="2" data-d="-1" title="anterior (Shift: 10)">◀</button><input type="range" id="s2"><button data-a="2" data-d="1" title="próximo (Shift: 10)">▶</button><input type="number" class="num" id="n2" title="digite o número e tecle Enter"></div></div>
     <div class="row"><div class="lab"><span>Suavizar planos (só a exibição)</span></div>
       <select id="smooth"><option value="0">nenhuma</option><option value="1" selected>leve (3×3 células)</option><option value="2">forte (5×5 células)</option></select></div>
     <label><input type="checkbox" id="water" checked> Mostrar coluna d'água <span class="note" style="margin:0">(fácies)</span></label>
     <div class="row"><div class="lab"><span>Opacidade dos planos</span><span class="val" id="vop"></span></div><input type="range" id="op" min="10" max="100" step="5" value="80"></div>
   </details>
-  <details open><summary>Horizontes</summary>
+  <details><summary><span class="ico">≋</span>Horizontes</summary>
     <div class="row"><div class="lab"><span>Mostrar como</span></div>
       <select id="hzmode"><option value="lines">linhas nos planos inline / crossline</option><option value="surf">superfícies</option></select></div>
     <div class="row"><div class="lab"><span>Colorir por</span></div>
@@ -588,20 +634,20 @@ select { padding:4px; font:inherit; }
     <div id="hz"></div>
     <div class="row"><div class="lab"><span>Opacidade dos horizontes</span><span class="val" id="vhop"></span></div><input type="range" id="hop" min="10" max="100" step="5" value="70"></div>
   </details>
-  <details open><summary>Poços</summary>
+  <details><summary><span class="ico">⊙</span>Poços</summary>
     <div class="btns"><button id="wall">Todos</button><button id="wnone">Nenhum</button></div>
     <div class="btns"><button id="wjifi">Só petrofísicas</button><button id="wder">Só derivados</button></div>
     <label><input type="checkbox" id="wlab" checked> Mostrar nomes</label>
     <div id="wells"></div>
     <div class="legend" id="wlegend"></div>
   </details>
-  <details open><summary>Comparar poço</summary>
+  <details><summary><span class="ico">⇄</span>Comparar poço</summary>
     <div class="row"><select id="wsel"><option value="">— escolha um poço —</option></select></div>
     <label><input type="checkbox" id="wiso" checked> Mostrar só este poço no 3D</label>
     <label><input type="checkbox" id="wgo" checked> Levar os planos até o poço</label>
     <p class="note" id="wacc"></p>
   </details>
-  <details open><summary>Seção pelos poços</summary>
+  <details><summary><span class="ico">⟋</span>Seção pelos poços</summary>
     <p class="note" style="margin:4px 0">Poços na ordem do caminho (zig-zag); clique num poço da lista para tirá-lo.</p>
     <div class="row"><select id="fadd"><option value="">+ adicionar poço ao fim…</option></select></div>
     <div id="flist" class="chips"></div>
@@ -621,9 +667,9 @@ select { padding:4px; font:inherit; }
       <span class="val"><a href="#" id="fhzall">todos</a> · <a href="#" id="fhznone">nenhum</a> · <a href="#" id="fhzfw">arcabouço</a> · <a href="#" id="fhz3d">como no 3D</a></span></div>
       <div id="fhz" style="max-height:140px;overflow:auto"></div></div>
     <div class="btns"><button id="fclear">Limpar</button></div>
-    <div class="btns"><button id="fshow">Mostrar seção</button></div>
+    <div class="btns"><button id="fshow" class="primary">Mostrar seção</button></div>
   </details>
-  <details><summary>Net-to-gross (NTG)</summary>
+  <details><summary><span class="ico">▤</span>Net-to-gross (NTG)</summary>
     <p class="note" style="margin:4px 0">Fração de células de areia (cubo FAC4) entre dois horizontes, em cada coluna; só dentro do intervalo modelado.</p>
     <div class="row"><div class="lab"><span>Topo</span></div><select id="ntgtop"></select></div>
     <div class="row"><div class="lab"><span>Base</span></div><select id="ntgbase"></select></div>
@@ -639,10 +685,10 @@ select { padding:4px; font:inherit; }
     <label><input type="checkbox" id="ntgsmooth" checked> Interpolar (mapa suavizado)</label>
     <label><input type="checkbox" id="ntg3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
     <label><input type="checkbox" id="ntgwells" checked> NTG dos poços no mapa</label>
-    <div class="btns"><button id="ntgshow">Mostrar mapa NTG</button></div>
+    <div class="btns"><button id="ntgshow" class="primary">Mostrar mapa NTG</button></div>
     <p class="note" id="ntgstat"></p>
   </details>
-  <details><summary>Probabilidade de fácies</summary>
+  <details><summary><span class="ico">%</span>Probabilidade de fácies</summary>
     <p class="note" style="margin:4px 0">Probabilidade posterior de cada fácies FAC7 (s11), como nos mapas Ji-Fi: média ou máximo na coluna entre dois horizontes, só dentro do intervalo modelado.</p>
     <div class="row"><div class="lab"><span>Fácies</span></div><select id="pbcls"></select></div>
     <div class="row"><div class="lab"><span>Zona</span></div><select id="pbzone"></select></div>
@@ -657,21 +703,24 @@ select { padding:4px; font:inherit; }
     <label><input type="checkbox" id="pbsmooth" checked> Interpolar (trilinear no cubo + mapa suavizado)</label>
     <label><input type="checkbox" id="pb3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
     <label><input type="checkbox" id="pbwells" checked> Fração da fácies nos poços (perfil FAC7)</label>
-    <div class="btns"><button id="pbshow">Mostrar mapa</button><button id="pbplanes">Mostrar nos planos 3D</button></div>
+    <div class="btns"><button id="pbshow" class="primary">Mostrar mapa</button><button id="pbplanes">Mostrar nos planos 3D</button></div>
     <p class="note" id="pbstatus"></p>
   </details>
-  <details><summary>Visualização</summary>
+  <details><summary><span class="ico">◎</span>Visualização</summary>
     <div class="row"><div class="lab"><span>Exagero vertical</span><span class="val" id="vex"></span></div><input type="range" id="ex" min="1" max="6" step="0.5" value="2"></div>
     <label><input type="checkbox" id="northon" checked> Mostrar seta do norte</label>
     <div class="btns"><button id="reset">Restaurar câmera</button></div>
   </details>
+  <details><summary><span class="ico">i</span>Sobre os dados</summary><p class="note" id="note"></p></details>
 </div>
 <div id="plot"><div id="busy">carregando…</div>
+  <div id="ovl"><button id="ptoggle" title="mostrar / ocultar o painel (P)">☰</button>
+    <div class="grp"><button data-v="persp" title="vista inicial (R)">3D</button><button data-v="top" title="vista de topo (mapa)">Topo</button><button data-v="s" title="olhando para o norte">S→N</button><button data-v="w" title="olhando para o leste">O→L</button></div></div>
   <div id="gd" style="width:100%;flex:1;min-height:0"></div>
-  <div id="wpanel"><div id="whead"><b id="wtitle"></b><button id="wclose" title="fechar">×</button></div>
+  <div id="wpanel" class="bpanel"><div class="grip" data-p="wpanel" title="arraste para redimensionar"></div><div id="whead" class="bhead"><b id="wtitle"></b><button id="wclose" title="fechar">×</button></div>
     <div id="wbody"><div id="wsec"></div><div id="wtracks"></div></div></div>
-  <div id="fpanel"><div id="fhead"><b id="ftitle"></b><button id="fclose" title="fechar">×</button></div><div id="fsec"></div></div>
-  <div id="npanel"><div id="nhead"><b id="ntitle"></b><button id="nclose" title="fechar">×</button></div><div id="nmap"></div></div>
+  <div id="fpanel" class="bpanel"><div class="grip" data-p="fpanel" title="arraste para redimensionar"></div><div id="fhead" class="bhead"><b id="ftitle"></b><button id="fclose" title="fechar">×</button></div><div id="fsec"></div></div>
+  <div id="npanel" class="bpanel"><div class="grip" data-p="npanel" title="arraste para redimensionar"></div><div id="nhead" class="bhead"><b id="ntitle"></b><button id="nclose" title="fechar">×</button></div><div id="nmap"></div></div>
 </div>
 </div>
 <script>
@@ -734,6 +783,83 @@ const NI = META.ni, NJ = META.nj;                       // grid of the horizons 
 const GI = META.gy.length, GJ = META.gx.length;          // full model grid (lateral)
 const D0 = META.d0;
 const petrelIL = il => META.petrel[0] + (META.petrel[1] - il), petrelXL = xl => META.petrel[2] + (xl - META.petrel[3]);
+// horizontal axes: Petrel inline / crossline (default) or UTM km. The grid is not rotated (crossline along X,
+// inline along Y), so the scene keeps its UTM km coordinates and only the ticks / titles change
+const AXP = (() => {
+  const n = META.gx.length - 1, m = META.gy.length - 1;
+  const ax = (META.gx[n] - META.gx[0]) / (META.gxl[n] - META.gxl[0]), ay = (META.gy[m] - META.gy[0]) / (META.gil[m] - META.gil[0]);
+  return { x2p: x => petrelXL(META.gxl[0] + (x - META.gx[0]) / ax), y2p: y => petrelIL(META.gil[0] + (y - META.gy[0]) / ay),
+           p2x: p => META.gx[0] + ax * (p - petrelXL(META.gxl[0])), p2y: p => META.gy[0] + ay * (petrelIL(META.gil[0]) - p) };
+})();
+const ilxlMode = () => $('axmode').value === 'ilxl';
+function niceTicks(a, b, n) {
+  const lo = Math.min(a, b), hi = Math.max(a, b), raw = (hi - lo) / n;
+  const st = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000].find(s => s >= raw) || 5000;
+  const out = [];
+  for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(v);
+  return out;
+}
+function axSpec(c, nt) {      // c = 'x' | 'y': title and ticks of that horizontal axis in the current mode
+  const g = c === 'x' ? META.gx : META.gy;
+  if (!ilxlMode()) return { title: c === 'x' ? 'X UTM (km)' : 'Y UTM (km)', tickmode: 'auto', tickvals: null, ticktext: null };
+  const f = c === 'x' ? AXP.x2p : AXP.y2p, h = c === 'x' ? AXP.p2x : AXP.p2y;
+  const pv = niceTicks(f(g[0]), f(g[g.length - 1]), nt || 7);
+  return { title: c === 'x' ? 'Crossline (Petrel)' : 'Inline (Petrel)', tickmode: 'array', tickvals: pv.map(h), ticktext: pv.map(String) };
+}
+function mapAxes() {          // layout axes of the 2-D maps (NTG / probability)
+  const sx = axSpec('x', 8), sy = axSpec('y', 8);
+  return { xaxis: { title: { text: sx.title }, tickmode: sx.tickmode, tickvals: sx.tickvals, ticktext: sx.ticktext, constrain: 'domain' },
+           yaxis: { title: { text: sy.title }, tickmode: sy.tickmode, tickvals: sy.tickvals, ticktext: sy.ticktext, scaleanchor: 'x' } };
+}
+let AXTXT = null;
+function mapHoverText() {     // IL / XL (Petrel) and UTM of every map cell, for the hover
+  if (!AXTXT) AXTXT = META.y.map(y => META.x.map(x =>
+    `IL ${Math.round(AXP.y2p(y))} · XL ${Math.round(AXP.x2p(x))}<br>X ${x.toFixed(3)} · Y ${y.toFixed(3)} km`));
+  return AXTXT;
+}
+function planeLabel(axis) {
+  const il = META.gil[pos[0]], xl = META.gxl[pos[1]];
+  return axis === 0 ? (ilxlMode() ? `${petrelIL(il)} (interna ${il})` : `${il} (Petrel ${petrelIL(il)})`)
+       : axis === 1 ? (ilxlMode() ? `${petrelXL(xl)} (interna ${xl})` : `${xl} (Petrel ${petrelXL(xl)})`) : `${GZ[pos[2]].toFixed(0)} ${ZU}`;
+}
+function planeNum(a) {         // value of the numeric box of plane a (Petrel or internal number, or z)
+  if (a === 0) return ilxlMode() ? petrelIL(META.gil[pos[0]]) : META.gil[pos[0]];
+  if (a === 1) return ilxlMode() ? petrelXL(META.gxl[pos[1]]) : META.gxl[pos[1]];
+  return Math.round(GZ[pos[2]]);
+}
+function setPlane(a, i) {
+  const s = $('s' + a); pos[a] = Math.max(0, Math.min(+s.max, i)); s.value = pos[a]; drawPlane(a);
+}
+function gotoPlane(a, v) {     // nearest plane to the typed number
+  if (!isFinite(v)) return;
+  const arr = a === 0 ? META.gil.map(il => ilxlMode() ? petrelIL(il) : il)
+            : a === 1 ? META.gxl.map(xl => ilxlMode() ? petrelXL(xl) : xl) : GZ;
+  let bi = 0, bd = Infinity;
+  arr.forEach((x, i) => { const d = Math.abs(x - v); if (d < bd) { bd = d; bi = i; } });
+  setPlane(a, bi);
+}
+function setView(v) {          // camera presets
+  const c = v === 'persp' ? JSON.parse(JSON.stringify(CAM0))
+          : v === 'top' ? { eye: { x: 0, y: 0, z: 3.2 }, up: { x: 0, y: 1, z: 0 }, center: { x: 0, y: 0, z: 0 } }
+          : v === 's' ? { eye: { x: 0, y: -2.3, z: 0.05 }, up: { x: 0, y: 0, z: 1 }, center: { x: 0, y: 0, z: 0 } }
+          : { eye: { x: -2.3, y: 0, z: 0.05 }, up: { x: 0, y: 0, z: 1 }, center: { x: 0, y: 0, z: 0 } };
+  Plotly.relayout(gd, { 'scene.camera': c });
+}
+function resizeAll() {
+  Plotly.Plots.resize(gd);
+  document.querySelectorAll('.bpanel .js-plotly-plot').forEach(q => { if (q.offsetParent) Plotly.Plots.resize(q); });
+}
+function togglePanel() { $('app').classList.toggle('collapsed'); setTimeout(resizeAll, 230); }
+function applyAxes() {
+  const sx = axSpec('x', 6), sy = axSpec('y', 6), u = {};
+  [['xaxis', sx], ['yaxis', sy]].forEach(([k, v]) => {
+    u[`scene.${k}.title.text`] = v.title; u[`scene.${k}.tickmode`] = v.tickmode;
+    u[`scene.${k}.tickvals`] = v.tickvals; u[`scene.${k}.ticktext`] = v.ticktext; });
+  Plotly.relayout(gd, u);
+  $('s0').style.direction = ilxlMode() ? 'rtl' : 'ltr';
+  [0, 1].forEach(a => { $('v' + a).textContent = planeLabel(a); $('n' + a).value = planeNum(a); });
+  if (probOpen) drawProb(); else if (ntgOpen) drawNTG();
+}
 function pidx(fi, fj, fk) {   // full-grid indices -> index of the shown property's own grid
   const [di, dj, dk] = prop.d, [ni, nj, nk] = prop.n;
   return [Math.min(ni - 1, Math.round(fi / di)), Math.min(nj - 1, Math.round(fj / dj)), Math.min(nk - 1, Math.round(fk / dk))];
@@ -927,9 +1053,8 @@ function drawPlane(axis) {
     hovertemplate: [prop.kind === 'num' ? prop.label + ': %{surfacecolor:.3f}<extra></extra>' : null],
     colorbar: [{ title: { text: prop.label, side: 'right' }, len: 0.6, thickness: 14 }] };
   Plotly.restyle(gd, upd, [axis]);
-  const lab = axis === 0 ? `${META.gil[pos[0]]} (Petrel ${petrelIL(META.gil[pos[0]])})`
-            : axis === 1 ? `${META.gxl[pos[1]]} (Petrel ${petrelXL(META.gxl[pos[1]])})` : `${GZ[pos[2]].toFixed(0)} ${ZU}`;
-  $('v' + axis).textContent = lab;
+  $('v' + axis).textContent = axis < 2 ? planeLabel(axis) : ZU;
+  $('n' + axis).value = planeNum(axis);
   if (axis < 2 && hzMode === 'lines') drawHzLines();
 }
 function drawLegend() {
@@ -1422,14 +1547,14 @@ async function drawNTG() {
   const bias = DM.length ? DM.reduce((a, b) => a + b, 0) / DM.length : NaN;
   $('ntgstat').textContent = `Média do mapa ${mean.toFixed(fx)}${un}` + (WV.length ? ` · ${WV.length} poços: média ${wm.toFixed(fx)}${un}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(fx)}${un} nos poços` : '');
   const CD = Z.map((r, i) => r.map((v, j) => [v, G[i][j], NN[i][j]]));
-  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: V, customdata: CD, zmin: vmin, zmax: vmax, zsmooth: $('ntgsmooth').checked ? 'best' : false, colorscale: ntgCS(), reversescale: ntgRev(),
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: V, customdata: CD, text: mapHoverText(), zmin: vmin, zmax: vmax, zsmooth: $('ntgsmooth').checked ? 'best' : false, colorscale: ntgCS(), reversescale: ntgRev(),
     colorbar: { title: { text: vname, side: 'right' }, thickness: 12 },
-    hovertemplate: `NTG %{customdata[0]:.2f}<br>esp. líquida %{customdata[2]:.1f} ${ZU}<br>espessura total ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata[1]:.0f} ${ZU}<extra></extra>` }];
+    hovertemplate: `NTG %{customdata[0]:.2f}<br>esp. líquida %{customdata[2]:.1f} ${ZU}<br>espessura total ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata[1]:.0f} ${ZU}<br>%{text}<extra></extra>` }];
   if (WV.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
     textposition: 'top center', textfont: { size: 9 }, hovertext: wt, hoverinfo: 'text',
     marker: { size: 11, color: WV, cmin: vmin, cmax: vmax, colorscale: ntgCS(), reversescale: ntgRev(), line: { color: '#000', width: 1.2 } }, showlegend: false });
   Plotly.react('nmap', traces, { margin: { l: 55, r: 20, t: 10, b: 40 }, plot_bgcolor: '#e5e5e5',
-    xaxis: { title: 'X (km, UTM)', constrain: 'domain' }, yaxis: { title: 'Y (km, UTM)', scaleanchor: 'x' } },
+    ...mapAxes() },
     { responsive: true, displaylogo: false });
   if (ntgTrace !== null) {
     const on = $('ntg3d').checked, H = hzGridXY();
@@ -1539,14 +1664,14 @@ async function drawProb() {
   const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
   const bias = dmap.length ? dmap.reduce((a, b) => a + b, 0) / dmap.length : NaN;
   $('pbstatus').textContent = `Média do mapa ${mean.toFixed(3)}` + (wv.length ? ` · ${wv.length} poços: fração média ${wm.toFixed(3)}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(3)}` : '');
-  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: vmin, zmax: vmax, zsmooth: interp ? 'best' : false, colorscale: cs, reversescale: rev,
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, text: mapHoverText(), zmin: vmin, zmax: vmax, zsmooth: interp ? 'best' : false, colorscale: cs, reversescale: rev,
     colorbar: { title: { text: vname, side: 'right' }, thickness: 12 },
-    hovertemplate: `${vname} %{z:.3f}<br>espessura ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata:.0f} ${ZU}<extra></extra>` }];
+    hovertemplate: `${vname} %{z:.3f}<br>espessura ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata:.0f} ${ZU}<br>%{text}<extra></extra>` }];
   if (wv.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
     textposition: 'top center', textfont: { size: 9 }, hovertext: wt, hoverinfo: 'text',
     marker: { size: 11, color: wv, cmin: vmin, cmax: vmax, colorscale: cs, reversescale: rev, line: { color: '#000', width: 1.2 } }, showlegend: false });
   Plotly.react('nmap', traces, { margin: { l: 55, r: 20, t: 10, b: 40 }, plot_bgcolor: '#e5e5e5',
-    xaxis: { title: 'X (km, UTM)', constrain: 'domain' }, yaxis: { title: 'Y (km, UTM)', scaleanchor: 'x' } },
+    ...mapAxes() },
     { responsive: true, displaylogo: false });
   if (ntgTrace !== null) {
     const H = hzGridXY();
@@ -1621,6 +1746,27 @@ async function setDomain(name) {
     s.oninput = () => { pos[a] = +s.value; drawPlane(a); };
     $('on' + a).onchange = e => { Plotly.restyle(gd, { visible: e.target.checked }, [a]); drawHzLines(); };
   });
+  document.querySelectorAll('.stepper button').forEach(b => {
+    b.onclick = e => { const a = +b.dataset.a; setPlane(a, pos[a] + (a === 0 && ilxlMode() ? -1 : 1) * (+b.dataset.d) * (e.shiftKey ? 10 : 1)); }; });
+  [0, 1, 2].forEach(a => { $('n' + a).onchange = () => gotoPlane(a, +$('n' + a).value); });
+  $('ptoggle').onclick = togglePanel;
+  document.querySelectorAll('#ovl .grp button').forEach(b => { b.onclick = () => setView(b.dataset.v); });
+  $('xall').onclick = () => document.querySelectorAll('#panel details').forEach(d => { d.open = true; });
+  $('xnone').onclick = () => document.querySelectorAll('#panel details').forEach(d => { d.open = false; });
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+    if (e.key === 'p' || e.key === 'P') togglePanel();
+    else if (e.key === 'r' || e.key === 'R') setView('persp');
+  });
+  document.querySelectorAll('.grip').forEach(g => {
+    g.onpointerdown = e => {
+      const pn = $(g.dataset.p), h0 = pn.offsetHeight, y0 = e.clientY;
+      g.setPointerCapture(e.pointerId);
+      g.onpointermove = ev => { pn.style.height = Math.max(140, Math.min(window.innerHeight * 0.85, h0 - (ev.clientY - y0))) + 'px'; };
+      g.onpointerup = () => { g.onpointermove = null; resizeAll(); };
+    };
+  });
+  window.addEventListener('resize', () => setTimeout(resizeAll, 50));
   $('op').oninput = () => { const o = $('op').value / 100; $('vop').textContent = $('op').value + '%'; Plotly.restyle(gd, { opacity: o }, [0, 1, 2]); };
   $('vop').textContent = $('op').value + '%';
   const hz = $('hz');
@@ -1737,7 +1883,8 @@ async function setDomain(name) {
   ws.onchange = () => showWell(ws.value);
   $('wiso').onchange = () => showWell(ws.value, true);
   $('wclose').onclick = () => { ws.value = ''; showWell(''); };
-  $('reset').onclick = () => Plotly.relayout(gd, { 'scene.camera': JSON.parse(JSON.stringify(CAM0)) });
+  $('reset').onclick = () => setView('persp');
+  $('axmode').onchange = applyAxes;
   $('northon').onchange = e => Plotly.restyle(gd, { visible: e.target.checked }, META.north);
   await Plotly.newPlot(gd, FIG.data, FIG.layout, { responsive: true, displaylogo: false });
   // two line traces per horizon (inline, crossline)
@@ -1755,6 +1902,7 @@ async function setDomain(name) {
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
   sceneAxis();
+  applyAxes();
   await loadIv();
   await buildWells();
   await setProp(PROPS[0].key);
