@@ -409,7 +409,7 @@ def main():
     ap.add_argument("--domains", default="twt,depth", help="vertical domains in the page; the first is shown at start (twt, depth)")
     ap.add_argument("--title", default="Roncador – modelo FaciesGAN")
     ap.add_argument("--well-radius", type=float, default=50.0, help="well cylinder radius in metres")
-    ap.add_argument("--zoom", type=float, default=0.51, help="camera distance factor (smaller = closer)")
+    ap.add_argument("--zoom", type=float, default=0.62, help="camera distance factor (smaller = closer)")
     ap.add_argument("--di", type=int, default=2, help="inline decimation (continuous properties)")
     ap.add_argument("--dj", type=int, default=4, help="crossline decimation")
     ap.add_argument("--dk", type=int, default=4, help="vertical decimation (samples)")
@@ -589,7 +589,21 @@ input[type=range] { width:100%; margin:4px 0 0; cursor:pointer; }
 .cp-row { display:flex; gap:6px; margin-top:8px; align-items:center; }
 #cp-native { width:34px; height:26px; padding:0; border:1px solid var(--line); border-radius:4px; background:none; cursor:pointer; }
 #cp-hex { flex:1; min-width:0; font:12px ui-monospace, monospace; padding:4px; border:1px solid var(--line); border-radius:4px; }
-#cp-ok { font:inherit; font-size:12px; padding:4px 8px; border:1px solid var(--line); background:#fff; border-radius:4px; cursor:pointer; }
+#cp-ok { font:inherit; font-size:12px; font-weight:600; padding:4px 12px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; cursor:pointer; }
+#cp-hex, #cp-native { border-radius:6px !important; }
+.links { display:flex; flex-wrap:wrap; gap:4px; margin:5px 0; }
+.links a { font-size:11.5px; padding:2px 9px; border:1px solid var(--line); border-radius:10px; color:var(--accent); text-decoration:none; background:#fff; }
+.links a:hover { border-color:var(--accent); background:var(--accent-soft); }
+#fhz { border:1px solid var(--line); border-radius:6px; padding:2px 8px; background:var(--soft); scrollbar-width:thin; }
+#fhz label { margin:3px 0; }
+#readout { position:absolute; top:48px; left:10px; z-index:6; display:none; pointer-events:none; background:#ffffffeb;
+  border:1px solid var(--line); border-radius:8px; box-shadow:var(--shadow); padding:6px 10px; font-size:12.5px; line-height:1.5;
+  font-variant-numeric:tabular-nums; max-width:330px; }
+#readout .sw { display:inline-block; width:11px; height:11px; vertical-align:-1px; margin-right:5px; }
+#flegend { position:absolute; bottom:12px; left:10px; z-index:5; display:none; background:#ffffffe6; border:1px solid var(--line);
+  border-radius:8px; box-shadow:var(--shadow); padding:6px 10px; font-size:12px; max-width:260px; }
+#flegend .legend { margin:4px 0 0; font-size:12px; }
+#app.collapsed #flegend.has { display:block; }
 @media (max-width:760px) { #app { flex-direction:column; height:auto; overflow:visible; } #panel { width:100%; border-right:none; border-bottom:1px solid var(--line); }
   #app.collapsed #panel { display:none; } #plot { height:80vh; } }
 </style>
@@ -663,8 +677,8 @@ input[type=range] { width:100%; margin:4px 0 0; cursor:pointer; }
         <option value="we">Oeste → Leste</option><option value="ew">Leste → Oeste</option>
         <option value="nwse">Noroeste → Sudeste</option><option value="senw">Sudeste → Noroeste</option>
         <option value="swne">Sudoeste → Nordeste</option><option value="nesw">Nordeste → Sudoeste</option></select></div>
-    <div class="row"><div class="lab"><span>Horizontes na seção</span>
-      <span class="val"><a href="#" id="fhzall">todos</a> · <a href="#" id="fhznone">nenhum</a> · <a href="#" id="fhzfw">arcabouço</a> · <a href="#" id="fhz3d">como no 3D</a></span></div>
+    <div class="row"><div class="lab"><span>Horizontes na seção</span></div>
+      <div class="links"><a href="#" id="fhzall">todos</a><a href="#" id="fhznone">nenhum</a><a href="#" id="fhzfw">arcabouço</a><a href="#" id="fhz3d">como no 3D</a></div>
       <div id="fhz" style="max-height:140px;overflow:auto"></div></div>
     <div class="btns"><button id="fclear">Limpar</button></div>
     <div class="btns"><button id="fshow" class="primary">Mostrar seção</button></div>
@@ -716,6 +730,7 @@ input[type=range] { width:100%; margin:4px 0 0; cursor:pointer; }
 <div id="plot"><div id="busy">carregando…</div>
   <div id="ovl"><button id="ptoggle" title="mostrar / ocultar o painel (P)">☰</button>
     <div class="grp"><button data-v="persp" title="vista inicial (R)">3D</button><button data-v="top" title="vista de topo (mapa)">Topo</button><button data-v="s" title="olhando para o norte">S→N</button><button data-v="w" title="olhando para o leste">O→L</button></div></div>
+  <div id="readout"></div><div id="flegend"></div>
   <div id="gd" style="width:100%;flex:1;min-height:0"></div>
   <div id="wpanel" class="bpanel"><div class="grip" data-p="wpanel" title="arraste para redimensionar"></div><div id="whead" class="bhead"><b id="wtitle"></b><button id="wclose" title="fechar">×</button></div>
     <div id="wbody"><div id="wsec"></div><div id="wtracks"></div></div></div>
@@ -849,7 +864,7 @@ function resizeAll() {
   Plotly.Plots.resize(gd);
   document.querySelectorAll('.bpanel .js-plotly-plot').forEach(q => { if (q.offsetParent) Plotly.Plots.resize(q); });
 }
-function togglePanel() { $('app').classList.toggle('collapsed'); setTimeout(resizeAll, 230); }
+function togglePanel() { $('app').classList.toggle('collapsed'); setTimeout(resizeAll, 230); savePrefs(); }
 function applyAxes() {
   const sx = axSpec('x', 6), sy = axSpec('y', 6), u = {};
   [['xaxis', sx], ['yaxis', sy]].forEach(([k, v]) => {
@@ -1049,7 +1064,7 @@ function drawPlane(axis) {
   const upd = { x: [a.X], y: [a.Y], z: [a.Z], surfacecolor: [a.S], colorscale: [colorscale(prop)],
     reversescale: [!!prop.reverse], showscale: [prop.kind === 'num' && axis === 0],
     cmin: [prop.kind === 'num' ? prop.lo : -0.5], cmax: [prop.kind === 'num' ? prop.hi : prop.colors.length - 0.5],
-    hoverinfo: [prop.kind === 'num' ? 'all' : 'skip'],
+    hoverinfo: [prop.kind === 'num' ? 'all' : 'none'],
     hovertemplate: [prop.kind === 'num' ? prop.label + ': %{surfacecolor:.3f}<extra></extra>' : null],
     colorbar: [{ title: { text: prop.label, side: 'right' }, len: 0.6, thickness: 14 }] };
   Plotly.restyle(gd, upd, [axis]);
@@ -1057,7 +1072,45 @@ function drawPlane(axis) {
   $('n' + axis).value = planeNum(axis);
   if (axis < 2 && hzMode === 'lines') drawHzLines();
 }
-function drawLegend() {
+function drawLegend() { drawLegend0(); syncFloatLegend(); }
+function syncFloatLegend() {  // copy of the legend over the 3-D view, shown while the side panel is collapsed
+  const f = $('flegend');
+  if (!f) return;
+  const cat = prop.kind !== 'num';
+  f.innerHTML = cat ? `<b>${prop.label}</b><div class="legend">${$('legend').innerHTML}</div>` : '';
+  f.classList.toggle('has', cat);
+}
+function nearestIndex(arr, v) {
+  let bi = 0, bd = Infinity;
+  for (let n = 0; n < arr.length; n++) { const d = Math.abs(arr[n] - v); if (d < bd) { bd = d; bi = n; } }
+  return bi;
+}
+function readoutHTML(x, y, z) {  // value of the shown property at a point of a plane + its coordinates
+  const fi = nearestIndex(META.gy, y), fj = nearestIndex(META.gx, x), fk = nearestIndex(GZ, -z);
+  const il = META.gil[fi], xl = META.gxl[fj];
+  let val = '—', sw = '';
+  if (data) {
+    const [pi, pj, pk] = pidx(fi, fj, fk), q = data[(pi * prop.n[1] + pj) * prop.n[2] + pk];
+    if (prop.kind === 'num') val = q === 255 ? '—' : (prop.lo + q / 254 * (prop.hi - prop.lo)).toFixed(3);
+    else if (prop.classes && prop.classes[q] !== undefined) {
+      val = prop.classes[q];
+      sw = `<span class="sw" style="background:${prop.colors[q]}"></span>`;
+    } else if (q === 254) val = 'não modelado';
+  }
+  return `${sw}<b>${val}</b> <span class="unit">${prop.label.split(' – ')[0]}</span><br>` +
+         `IL ${petrelIL(il)} · XL ${petrelXL(xl)} <span class="unit">(interna ${il} / ${xl})</span><br>` +
+         `${ZL} ${(-z).toFixed(0)} ${ZU} · X ${x.toFixed(3)} · Y ${y.toFixed(3)} km`;
+}
+// remembered interface preferences (this browser only)
+const PREF_KEY = 'facies3d:' + META.title;
+function loadPrefs() { try { return JSON.parse(localStorage.getItem(PREF_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function savePrefs() {
+  try {
+    localStorage.setItem(PREF_KEY, JSON.stringify({ axmode: $('axmode').value, collapsed: $('app').classList.contains('collapsed'),
+      prop: prop && prop.key, open: [...document.querySelectorAll('#panel details')].map(d => d.open) }));
+  } catch (e) { /* storage unavailable: preferences are not kept */ }
+}
+function drawLegend0() {
   const el = $('legend');
   el.innerHTML = '';
   if (prop.kind === 'num') { el.style.display = 'none'; return; }
@@ -1741,7 +1794,7 @@ async function setDomain(name) {
   domainLabels();
   const sel = $('prop');
   PROPS.forEach(p => sel.insertAdjacentHTML('beforeend', `<option value="${p.key}">${p.label}</option>`));
-  sel.onchange = () => setProp(sel.value);
+  sel.onchange = async () => { await setProp(sel.value); savePrefs(); };
   [GI, GJ, GK].forEach((n, a) => {
     const s = $('s' + a); s.min = 0; s.max = n - 1; s.step = 1; s.value = pos[a];
     s.oninput = () => { pos[a] = +s.value; drawPlane(a); };
@@ -1885,7 +1938,7 @@ async function setDomain(name) {
   $('wiso').onchange = () => showWell(ws.value, true);
   $('wclose').onclick = () => { ws.value = ''; showWell(''); };
   $('reset').onclick = () => setView('persp');
-  $('axmode').onchange = applyAxes;
+  $('axmode').onchange = () => { applyAxes(); savePrefs(); };
   $('northon').onchange = e => Plotly.restyle(gd, { visible: e.target.checked }, META.north);
   await Plotly.newPlot(gd, FIG.data, FIG.layout, { responsive: true, displaylogo: false });
   // two line traces per horizon (inline, crossline)
@@ -1903,10 +1956,26 @@ async function setDomain(name) {
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
   sceneAxis();
+  const PREFS = loadPrefs();
+  if (PREFS.axmode && [...$('axmode').options].some(o => o.value === PREFS.axmode)) $('axmode').value = PREFS.axmode;
+  const dets = [...document.querySelectorAll('#panel details')];
+  if (Array.isArray(PREFS.open) && PREFS.open.length === dets.length) dets.forEach((d, n) => { d.open = !!PREFS.open[n]; });
+  if (PREFS.collapsed) { $('app').classList.add('collapsed'); setTimeout(resizeAll, 250); }
+  dets.forEach(d => d.addEventListener('toggle', savePrefs));
+  window.addEventListener('pagehide', savePrefs);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') savePrefs(); });
+  gd.on('plotly_hover', ev => {
+    const p = ev.points && ev.points[0];
+    if (!p || p.curveNumber > 2 || p.x === undefined) return;
+    $('readout').innerHTML = readoutHTML(+p.x, +p.y, +p.z);
+    $('readout').style.display = 'block';
+  });
+  gd.on('plotly_unhover', () => { $('readout').style.display = 'none'; });
   applyAxes();
   await loadIv();
   await buildWells();
-  await setProp(PROPS[0].key);
+  await setProp(pfind(PREFS.prop) ? PREFS.prop : PROPS[0].key);
+  $('prop').value = prop.key;
   [0, 1, 2].forEach(a => Plotly.restyle(gd, { opacity: $('op').value / 100 }, [a]));
 })();
 </script>
