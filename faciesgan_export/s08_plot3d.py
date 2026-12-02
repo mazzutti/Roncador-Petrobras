@@ -36,7 +36,7 @@ from faciesgan_export import readers as R
 F4 = C.FACIES4_DISPLAY
 F7_CODES = [2, 7, 8, 9, 10, 12, 13]
 F7_DISPLAY = {2: ("Areia conglomerática", "#f58231"), 7: ("Arenito argiloso", "#ffe119"),
-              8: ("Arenito com água", "#4363d8"), 9: ("Arenito com óleo", "#e6194b"),
+              8: ("Arenito com água (brine)", "#4363d8"), 9: ("Arenito com óleo", "#e6194b"),
               10: ("Arenito com gás", "#f032e6"), 12: ("Não-reservatório inferior (LNR)", "#4d4d4d"),
               13: ("Não-reservatório superior (UNR)", "#8c8c8c")}
 WATER_COL = F4[4][1]
@@ -676,7 +676,7 @@ input[type=range] { width:100%; margin:4px 0 0; cursor:pointer; }
     <div class="row"><div class="lab"><span>Areia</span></div>
       <select id="ntgsand"><option value="1">areia argilosa + areias (FAC4 ≥ 1)</option><option value="2">só areias limpas (água + HC)</option>
         <option value="hc">só areia com HC (FAC4)</option><option value="oil">só areia com óleo (FAC7)</option>
-        <option value="gas">só areia com gás (FAC7)</option><option value="cong">só areia conglomerática (FAC7)</option></select></div>
+        <option value="gas">só areia com gás (FAC7)</option><option value="brine">só areia com brine (FAC7)</option><option value="cong">só areia conglomerática (FAC7)</option></select></div>
     <div class="row"><div class="lab"><span>Mostrar</span></div>
       <select id="ntgmode"><option value="ntg" selected>NTG (fração 0–1)</option><option value="net">espessura líquida (NTG × espessura total)</option></select></div>
     <div class="row"><div class="lab"><span>Mapa de cores</span></div>
@@ -1468,7 +1468,8 @@ function ntgRange(n, qt, qb) {   // top / base (domain unit) of node n clipped t
 }
 function ntgSpec() {          // cube and 'sand' classes of the chosen NTG definition (class indices of that cube)
   const v = $('ntgsand').value, byLabel = (p, s) => p.classes.findIndex(c => c.toLowerCase().includes(s));
-  const F7SEL = { oil: ['óleo', 'areia com óleo (FAC7)'], gas: ['gás', 'areia com gás (FAC7)'], cong: ['conglom', 'areia conglomerática (FAC7)'] };
+  const F7SEL = { oil: ['óleo', 'areia com óleo (FAC7)'], gas: ['gás', 'areia com gás (FAC7)'], cong: ['conglom', 'areia conglomerática (FAC7)'],
+    brine: ['com água', 'areia com brine (FAC7)'] };
   if (F7SEL[v]) {
     const p = pfind('fac7'), k = p ? byLabel(p, F7SEL[v][0]) : -1;
     return { key: 'fac7', label: F7SEL[v][1], test: c => c === k };
