@@ -638,6 +638,7 @@ select { padding:4px; font:inherit; }
     <div class="row"><div class="lab"><span>Mapa de cores</span></div>
       <select id="ntgcs"><option value="Rainbow" selected>Rainbow</option><option value="Jet">Jet</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
       <label><input type="checkbox" id="ntgrev"> Inverter cores</label></div>
+    <label><input type="checkbox" id="ntgsmooth" checked> Interpolar (mapa suavizado)</label>
     <label><input type="checkbox" id="ntg3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
     <label><input type="checkbox" id="ntgwells" checked> NTG dos poços no mapa</label>
     <div class="btns"><button id="ntgshow">Mostrar mapa NTG</button></div>
@@ -654,6 +655,7 @@ select { padding:4px; font:inherit; }
       <select id="pbcs"><option value="Jet" selected>Jet</option><option value="Rainbow">Rainbow</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
       <label><input type="checkbox" id="pbrev"> Inverter cores</label>
       <label><input type="checkbox" id="pbfix"> Escala fixa 0–1 (senão mínimo–máximo)</label></div>
+    <label><input type="checkbox" id="pbsmooth" checked> Interpolar (trilinear no cubo + mapa suavizado)</label>
     <label><input type="checkbox" id="pb3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
     <label><input type="checkbox" id="pbwells" checked> Fração da fácies nos poços (perfil FAC7)</label>
     <div class="btns"><button id="pbshow">Mostrar mapa</button><button id="pbplanes">Mostrar nos planos 3D</button></div>
@@ -1474,7 +1476,7 @@ async function drawNTG() {
   const bias = DM.length ? DM.reduce((a, b) => a + b, 0) / DM.length : NaN;
   $('ntgstat').textContent = `Média do mapa ${mean.toFixed(fx)}${un}` + (WV.length ? ` · ${WV.length} poços: média ${wm.toFixed(fx)}${un}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(fx)}${un} nos poços` : '');
   const CD = Z.map((r, i) => r.map((v, j) => [v, G[i][j], NN[i][j]]));
-  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: V, customdata: CD, zmin: vmin, zmax: vmax, colorscale: ntgCS(), reversescale: ntgRev(),
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: V, customdata: CD, zmin: vmin, zmax: vmax, zsmooth: $('ntgsmooth').checked ? 'best' : false, colorscale: ntgCS(), reversescale: ntgRev(),
     colorbar: { title: { text: vname, side: 'right' }, thickness: 12 },
     hovertemplate: `NTG %{customdata[0]:.2f}<br>esp. líquida %{customdata[2]:.1f} ${ZU}<br>espessura total ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata[1]:.0f} ${ZU}<extra></extra>` }];
   if (WV.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
@@ -1499,7 +1501,7 @@ async function drawProb() {
   const qt = await hzData(tn), qb = await hzData(bn);
   if (!qt || !qb) { $('pbstatus').textContent = 'Horizonte sem dados neste domínio.'; return; }
   busy(true);
-  const d = await propData(p.key), useMax = $('pbstat').value === 'max';
+  const d = await propData(p.key), useMax = $('pbstat').value === 'max', interp = $('pbsmooth').checked;
   const [di, dj, dk] = p.d, [ni, nj, nk] = p.n;
   const Z = [], G = [], ZT = [];
   let sum = 0, cnt = 0;
@@ -1509,11 +1511,29 @@ async function drawProb() {
       const n = i * NJ + j, r = ntgRange(n, qt, qb);
       rt.push(qt[n] ? -(qt[n] / 10) : null);
       if (!r) { rz.push(null); rg.push(null); continue; }
-      const pi = Math.min(ni - 1, Math.round(Math.min(GI - 1, i * D0[0]) / di)), pj = Math.min(nj - 1, Math.round(Math.min(GJ - 1, j * D0[1]) / dj));
-      const k0 = Math.max(0, Math.ceil((r[0] - GZ[0]) / (DZ * dk))), k1 = Math.min(nk - 1, Math.floor((r[1] - GZ[0]) / (DZ * dk)));
+      // trilinear interpolation of the (coarser) probability cube, sampled every DZ along the column;
+      // interpolation off = nearest node / sample
+      let fi = Math.min(ni - 1, Math.min(GI - 1, i * D0[0]) / di), fj = Math.min(nj - 1, Math.min(GJ - 1, j * D0[1]) / dj);
+      if (!interp) { fi = Math.round(fi); fj = Math.round(fj); }
+      const i0 = Math.floor(fi), j0 = Math.floor(fj), i1 = Math.min(ni - 1, i0 + 1), j1 = Math.min(nj - 1, j0 + 1), ai = fi - i0, aj = fj - j0;
+      const NB = [[i0, j0, (1 - ai) * (1 - aj)], [i1, j0, ai * (1 - aj)], [i0, j1, (1 - ai) * aj], [i1, j1, ai * aj]]
+        .filter(q => q[2] > 1e-6).map(q => [(q[0] * nj + q[1]) * nk, q[2]]);
       let s = 0, tot = 0, mx = 0;
-      const b0 = (pi * nj + pj) * nk;
-      for (let k = k0; k <= k1; k++) { const c = d[b0 + k]; if (c === 255) continue; const v = c / 254; tot++; s += v; if (v > mx) mx = v; }
+      const ns = Math.max(1, Math.round((r[1] - r[0]) / DZ));
+      for (let m = 0; m < ns; m++) {
+        let fk = (r[0] + (m + 0.5) * (r[1] - r[0]) / ns - GZ[0]) / (DZ * dk);
+        if (fk < 0 || fk > nk - 1) continue;
+        if (!interp) fk = Math.round(fk);
+        const k0 = Math.floor(fk), k1 = Math.min(nk - 1, k0 + 1), ak = fk - k0;
+        let vs = 0, ws = 0;
+        for (const [b, w] of NB) {
+          const c0 = d[b + k0], c1 = d[b + k1];
+          if (c0 !== 255) { vs += w * (1 - ak) * c0; ws += w * (1 - ak); }
+          if (c1 !== 255 && ak > 0) { vs += w * ak * c1; ws += w * ak; }
+        }
+        if (ws < 0.2) continue;                    // mostly outside the modelled interval / water
+        const v = vs / ws / 254; tot++; s += v; if (v > mx) mx = v;
+      }
       const v = tot ? (useMax ? mx : s / tot) : null;
       rz.push(v); rg.push(r[1] - r[0]);
       if (v !== null) { sum += v; cnt++; }
@@ -1559,7 +1579,7 @@ async function drawProb() {
   const wm = wv.length ? wv.reduce((a, b) => a + b, 0) / wv.length : NaN;
   const bias = dmap.length ? dmap.reduce((a, b) => a + b, 0) / dmap.length : NaN;
   $('pbstatus').textContent = `Média do mapa ${mean.toFixed(3)}` + (wv.length ? ` · ${wv.length} poços: fração média ${wm.toFixed(3)}, mapa − poço ${bias >= 0 ? '+' : ''}${bias.toFixed(3)}` : '');
-  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: vmin, zmax: vmax, colorscale: cs, reversescale: rev,
+  const traces = [{ type: 'heatmap', x: META.x, y: META.y, z: Z, customdata: G, zmin: vmin, zmax: vmax, zsmooth: interp ? 'best' : false, colorscale: cs, reversescale: rev,
     colorbar: { title: { text: vname, side: 'right' }, thickness: 12 },
     hovertemplate: `${vname} %{z:.3f}<br>espessura ${ZU === 'ms' ? '(tempo) ' : ''}%{customdata:.0f} ${ZU}<extra></extra>` }];
   if (wv.length) traces.push({ type: 'scatter', mode: 'markers+text', x: wx, y: wy, text: wt.map(s => s.split('<br>')[0]),
@@ -1708,7 +1728,7 @@ async function setDomain(name) {
   });
   $('ntgcs').value = 'Rainbow'; $('ntgrev').checked = false;      // defaults (browsers may restore old form values)
   $('ntgmode').value = 'ntg';
-  ['ntgtop', 'ntgbase', 'ntgsand', 'ntgmode', 'ntgcs', 'ntgrev', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
+  ['ntgtop', 'ntgbase', 'ntgsand', 'ntgmode', 'ntgcs', 'ntgrev', 'ntgsmooth', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
   $('ntgshow').onclick = drawNTG;
   $('nclose').onclick = closeNTG;
   {
@@ -1721,7 +1741,7 @@ async function setDomain(name) {
       e.value = META.interval[q];
     });
     $('pbstat').value = 'mean'; $('pbcs').value = 'Jet'; $('pbrev').checked = false; $('pbfix').checked = false;
-    ['pbcls', 'pbtop', 'pbbase', 'pbstat', 'pbcs', 'pbrev', 'pbfix', 'pb3d', 'pbwells'].forEach(id => { $(id).onchange = () => { if (probOpen) drawProb(); }; });
+    ['pbcls', 'pbtop', 'pbbase', 'pbstat', 'pbcs', 'pbrev', 'pbfix', 'pbsmooth', 'pb3d', 'pbwells'].forEach(id => { $(id).onchange = () => { if (probOpen) drawProb(); }; });
     $('pbshow').onclick = drawProb;
     $('pbplanes').onclick = () => { const k = $('pbcls').value; if (pfind(k)) { $('prop').value = k; setProp(k); } };
   }
