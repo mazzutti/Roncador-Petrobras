@@ -406,7 +406,7 @@ def build_domain(name, a, geom, il, xl, xs, ys, il_h, xl_h):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(C.OUT / "plots" / "facies_3d.html"))
-    ap.add_argument("--domains", default="depth,twt", help="vertical domains in the page (depth, twt)")
+    ap.add_argument("--domains", default="twt,depth", help="vertical domains in the page; the first is shown at start (twt, depth)")
     ap.add_argument("--title", default="Roncador – modelo FaciesGAN")
     ap.add_argument("--well-radius", type=float, default=50.0, help="well cylinder radius in metres")
     ap.add_argument("--zoom", type=float, default=0.51, help="camera distance factor (smaller = closer)")
