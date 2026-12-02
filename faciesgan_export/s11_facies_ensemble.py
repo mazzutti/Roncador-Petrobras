@@ -43,6 +43,31 @@ import os as _os
 OA_WELLS = tuple(w for w in _os.environ.get("FACIESGAN_OA_WELLS",
                                            "RO_020,RO_023,RO_030,RO_033,RO_06A,RO_090D").split(",") if w)
 OA_L_KM, OA_H_M, OA_MIN_W = 1.5, 15.0, 0.2
+# Fixed facies proportions per zone (Ji-Fi parametrisation, CENPES 2018 p. 38, Zone_2 Ksis -> RO300_t, mean of the
+# gas and oil legs; brine / conglomerate / LNR 0 -> floor 0.01): evidence x (target / well proportion of the
+# zone) ** ZONE_PRIOR_BETA before the Markov chain. s12 test 02/12/2026 (scripts/lowo_jifi_insights.py): RO200
+# HC recall 0 -> 0.39, predicted sand 0 -> 3 % (wells 4 %), FAC4 77.2 -> 76.9 %. FACIESGAN_ZONE_PRIOR_BETA=0 = off.
+ZONE_PRIOR = {"Ksis": {13: 0.755, 7: 0.12, 9: 0.073, 10: 0.05}}       # keyed by the zone's top horizon
+ZONE_PRIOR_BETA = float(_os.environ.get("FACIESGAN_ZONE_PRIOR_BETA", "0.5"))
+
+
+def zone_prior_factors(zone, y, wgt, okf, classes):
+    """{zone index: (nc,) evidence factor} from ZONE_PRIOR and the weighted well proportions of each zone."""
+    out = {}
+    if ZONE_PRIOR_BETA <= 0:
+        return out
+    for top, tgt in ZONE_PRIOR.items():
+        if top not in C.FRAMEWORK:
+            continue
+        zz = C.FRAMEWORK.index(top) + 1
+        ptr = np.array([wgt[okf & (zone == zz) & (y == c)].sum() for c in classes]) + 1e-3
+        ptr /= ptr.sum()
+        tv = np.array([max(tgt.get(int(c), 0.0), 0.01) for c in classes])
+        tv /= tv.sum()
+        out[zz] = (tv / ptr) ** ZONE_PRIOR_BETA
+        print(f"zone prior {top} (zone {zz}), beta {ZONE_PRIOR_BETA}: wells {dict(zip(classes.tolist(), ptr.round(3)))} "
+              f"-> factor {dict(zip(classes.tolist(), out[zz].round(2)))}", flush=True)
+    return out
 
 
 def oa_contacts(wells_keep=None):
@@ -179,7 +204,7 @@ def main(test=False, dump_section=None):
 
     state = dict(nil=nil, ils=ils, xls=xls, ts=ts, hs=hs, scale=scale, trends=trends, clf=clf, hgb=hgb,
                  classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, fmod=fmod, q_hc=q_hc,
-                 contacts=contacts,
+                 contacts=contacts, zprior=zone_prior_factors(zone, y, wgt, okf, classes),
                  fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
                  dump=dump_section is not None)
     if state["test"]:            # one section, cubes not written (--dump-section: members saved for s15)
@@ -264,6 +289,11 @@ def apply_sections(st, sections):
         e[:, hcm] *= ((pf / q_hc) ** FLUID_GAMMA)[:, None]
         e[:, brm] *= (((1 - pf) / (1 - q_hc)) ** FLUID_GAMMA)[:, None]
         e[:, flm] *= tot / e[:, flm].sum(1, keepdims=True).clip(1e-12)
+        for zz, fz in st.get("zprior", {}).items():         # fixed zone proportions (Ji-Fi), before the Markov chain
+            mz = zf == zz
+            if mz.any():
+                e[mz] *= fz[None]
+                e[mz] /= e[mz].sum(1, keepdims=True)
         water = zf == 0
         nofac = ~np.isin(zf, list(fac_zones)) & ~water
         psi = (e / pbar).reshape(nxl, nt, nc)
