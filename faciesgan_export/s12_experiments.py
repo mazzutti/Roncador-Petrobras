@@ -383,7 +383,8 @@ def fit_trend(Z, d, w):
 
 
 def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra_scores=False, y_train=None,
-        return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None):
+        return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None,
+        cong_betas=(), cong_th=None, cong_zone=None):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
@@ -421,6 +422,7 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     sand = np.isin(y, SAND)
     prefix = {"hgb": "fluid", "jit": "fluidJ", "idw": "fluidI", "oa": "fluidOA", "hoa": "fluidHOA"}
     variants = ["ens3_markov"] + [f"{prefix[md]}_g{g}" for md in fluid_modes for g in fluid_gammas]
+    variants += [f"{prefix[md]}_g{g}_cb{b}" for md in fluid_modes for g in fluid_gammas for b in cong_betas]
     preds = {v: np.full(len(S), np.nan) for v in variants}
     posts = {v: np.full((len(S), nc), np.nan) for v in variants} if return_post else None
     reals = {v: np.full((len(S), n_real), np.nan) for v in variants} if n_real else None
@@ -508,6 +510,15 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
             for a, b in zip(seg[:-1], seg[1:]):
                 reals[v][order[a:b]] = classes[ffbs(psi[a:b], P, n_real, rng)].T
         e = (pg + pb + pc) / 3
+        cfac = np.ones(len(order))
+        if cong_betas:
+            from sklearn.linear_model import LogisticRegression
+            mz = tr & (zone == cong_zone) & np.isfinite(cong_th)
+            lr = LogisticRegression(C=1.0).fit(cong_th[mz][:, None] / 50.0, (y[mz] == 2).astype(int), sample_weight=wgt[mz])
+            pm = float(np.average(y[mz] == 2, weights=wgt[mz]))
+            bz = (zone[order] == cong_zone) & np.isfinite(cong_th[order])
+            if bz.any():
+                cfac[bz] = np.clip(lr.predict_proba(cong_th[order][bz][:, None] / 50.0)[:, 1] / max(pm, 1e-6), 0.05, 20.0)
         po = markov(e)
         preds["ens3_markov"][order] = classes[po.argmax(1)]
         if n_real:
@@ -568,6 +579,17 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                         sample(e2, v)
                     if return_post:
                         posts[v][order] = po
+                    for b_ in cong_betas:
+                        # conglomerate prior in the basal zone: (p(cong | zone thickness) / mean p) ** beta,
+                        # p calibrated on the training wells only (logistic in thickness)
+                        e3 = e2.copy()
+                        e3[:, ci[2]] *= cfac ** b_
+                        e3 /= e3.sum(1, keepdims=True)
+                        po = markov(e3)
+                        v = f"{prefix[md]}_g{g_}_cb{b_}"
+                        preds[v][order] = classes[po.argmax(1)]
+                        if return_post:
+                            posts[v][order] = po
         print(f"  {w} done", flush=True)
 
     res = {}
