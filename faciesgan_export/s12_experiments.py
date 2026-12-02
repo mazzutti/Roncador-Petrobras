@@ -384,7 +384,7 @@ def fit_trend(Z, d, w):
 
 def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra_scores=False, y_train=None,
         return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None,
-        cong_betas=(), cong_th=None, cong_zone=None):
+        cong_betas=(), cong_th=None, cong_zone=None, trend_dvar=None, zone_prior=None, zp_betas=()):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
@@ -423,6 +423,7 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     prefix = {"hgb": "fluid", "jit": "fluidJ", "idw": "fluidI", "oa": "fluidOA", "hoa": "fluidHOA"}
     variants = ["ens3_markov"] + [f"{prefix[md]}_g{g}" for md in fluid_modes for g in fluid_gammas]
     variants += [f"{prefix[md]}_g{g}_cb{b}" for md in fluid_modes for g in fluid_gammas for b in cong_betas]
+    variants += [f"{prefix[md]}_g{g}_zp{b}" for md in fluid_modes for g in fluid_gammas for b in zp_betas]
     preds = {v: np.full(len(S), np.nan) for v in variants}
     posts = {v: np.full((len(S), nc), np.nan) for v in variants} if return_post else None
     reals = {v: np.full((len(S), n_real), np.nan) for v in variants} if n_real else None
@@ -445,6 +446,8 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         zo = zone[order]
         if facies_trend:
             dvar = (tbs.astype(float) if facies_trend == "tbs" else S.TVDSS.values.astype(float))
+            if trend_dvar is not None:              # e.g. time below Ksis (Ji-Fi trend datum)
+                dvar = np.asarray(trend_dvar, float)
             dvar = np.where(np.isfinite(dvar), dvar, np.nanmedian(dvar[tr]))
             coef = {}
             for c in classes:
@@ -579,6 +582,25 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                         sample(e2, v)
                     if return_post:
                         posts[v][order] = po
+                    for b_ in zp_betas:
+                        # fixed facies proportions per zone (Ji-Fi style): evidence x (target / training
+                        # proportion of the zone) ** beta in the cells of that zone
+                        e3 = e2.copy()
+                        for zz, tgt in zone_prior.items():
+                            mz_ = zone[order] == zz
+                            if not mz_.any():
+                                continue
+                            ptr = np.array([wgt[tr & (zone == zz) & (y == c)].sum() for c in classes]) + 1e-3
+                            ptr /= ptr.sum()
+                            tv = np.array([max(tgt.get(int(c), 0.0), 0.01) for c in classes])
+                            tv /= tv.sum()
+                            e3[mz_] *= (tv / ptr)[None] ** b_
+                        e3 /= e3.sum(1, keepdims=True)
+                        po = markov(e3)
+                        v = f"{prefix[md]}_g{g_}_zp{b_}"
+                        preds[v][order] = classes[po.argmax(1)]
+                        if return_post:
+                            posts[v][order] = po
                     for b_ in cong_betas:
                         # conglomerate prior in the basal zone: (p(cong | zone thickness) / mean p) ** beta,
                         # p calibrated on the training wells only (logistic in thickness)
