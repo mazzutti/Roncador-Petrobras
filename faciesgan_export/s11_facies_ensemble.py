@@ -59,6 +59,9 @@ LITHO_SPLIT = LITHO_MODE is not None
 # (0 off). The copies of the conglomerate stay conglomerate (the wells have almost only oil-bearing conglomerate)
 GASSMANN_CONG = float(_os.environ.get("FACIESGAN_GASSMANN_CONG", "0"))
 PREVIEW_DIR = _os.environ.get("FACIESGAN_PREVIEW_DIR", "preview_lf")
+# FACIESGAN_FLUID_SMOOTH: lateral fluid model before the O/A contacts. "" bare trees (production); jit / jit2: trees
+# averaged over 9 positions shifted up to 0.4 / 1.0 km; idw: kernel interpolation of the wells (s12 fluid_idw)
+FLUID_SMOOTH = _os.environ.get("FACIESGAN_FLUID_SMOOTH", "")
 
 
 def zone_prior_factors(zone, y, wgt, okf, classes):
@@ -244,6 +247,9 @@ def main(test=False, dump_section=None, preview=None):
                                           l2_regularization=1.0, random_state=0, categorical_features=[3])
     fmod.fit(FX[ms], sand_hc[ms].astype(int), sample_weight=wgt[ms])
     q_hc = float(np.average(sand_hc[ms], weights=wgt[ms]))
+    fluid_train = (FX[ms], sand_hc[ms], wgt[ms]) if FLUID_SMOOTH == "idw" else None
+    if FLUID_SMOOTH:
+        print(f"fluid model smoothing: {FLUID_SMOOTH}", flush=True)
     hcm, brm = np.isin(classes, HC), classes == 8
     flm = hcm | brm
     dep = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
@@ -254,7 +260,7 @@ def main(test=False, dump_section=None, preview=None):
     print(f"classes {list(classes)}, VP/VS median {vpvs_med:.2f}, facies zones {sorted(fac_zones)}", flush=True)
 
     state = dict(nil=nil, ils=ils, xls=xls, ts=ts, hs=hs, scale=scale, trends=trends, clf=clf, hgb=hgb,
-                 classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, fmod=fmod, q_hc=q_hc,
+                 classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, fmod=fmod, q_hc=q_hc, fluid_train=fluid_train,
                  contacts=contacts, zprior=zone_prior_factors(zone, y, wgt, okf, classes),
                  fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
                  dump=dump_section is not None, lit=lit, preview=preview)
@@ -283,6 +289,23 @@ def main(test=False, dump_section=None, preview=None):
     f4all = np.asarray(o4[::4, ::4])
     print("FAC4 proportions:", {int(k): round(float((f4all == k).mean()), 3) for k in range(4)})
     print("done")
+
+
+def fluid_lateral(st, fx):
+    """p(HC) of the lateral fluid model (before the O/A contacts) at the cells fx (n, 4: X km, Y km, TVDSS/50, zone)."""
+    fmod = st["fmod"]
+    if FLUID_SMOOTH in ("jit", "jit2"):
+        from faciesgan_export.s12_experiments import JITTER_KM
+        sc = 1.0 if FLUID_SMOOTH == "jit" else 2.5
+        return np.mean([fmod.predict_proba(fx + np.array([ox * sc, oy * sc, 0, 0]))[:, 1] for ox, oy in JITTER_KM], 0)
+    if FLUID_SMOOTH == "idw":
+        from faciesgan_export.s12_experiments import fluid_idw
+        ftr, htr, wtr = st["fluid_train"]
+        out = np.empty(len(fx))
+        for a in range(0, len(fx), 20000):
+            out[a:a + 20000] = fluid_idw(ftr, htr, wtr, fx[a:a + 20000], st["q_hc"])
+        return out
+    return fmod.predict_proba(fx)[:, 1]
 
 
 def apply_sections(st, sections):
@@ -344,7 +367,7 @@ def apply_sections(st, sections):
         okx = np.isfinite(fx).all(1) & (zf > 0)
         pf = np.full(len(zf), q_hc)
         if okx.any():
-            pf[okx] = combine_contact(fmod.predict_proba(fx[okx])[:, 1], st.get("contacts"), fx[okx])
+            pf[okx] = combine_contact(fluid_lateral(st, fx[okx]), st.get("contacts"), fx[okx])
         pf = np.clip(pf, 0.02, 0.98)
         tot = e[:, flm].sum(1, keepdims=True)
         e[:, hcm] *= ((pf / q_hc) ** FLUID_GAMMA)[:, None]

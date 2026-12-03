@@ -427,7 +427,8 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     FX = np.stack([S.X.values / 1000.0, S.Y.values / 1000.0, S.TVDSS.values / 50.0, zone], 1)
     sand_hc = np.isin(y, HC) | ((y == 2) & (sw < 0.5))
     sand = np.isin(y, SAND)
-    prefix = {"hgb": "fluid", "jit": "fluidJ", "idw": "fluidI", "oa": "fluidOA", "hoa": "fluidHOA"}
+    prefix = {"hgb": "fluid", "jit": "fluidJ", "idw": "fluidI", "oa": "fluidOA", "hoa": "fluidHOA",
+              "jhoa": "fluidJHOA", "j2hoa": "fluidJ2HOA", "ihoa": "fluidIHOA"}
     variants = ["ens3_markov"] + [f"{prefix[md]}_g{g}" for md in fluid_modes for g in fluid_gammas]
     variants += [f"{prefix[md]}_g{g}_cb{b}" for md in fluid_modes for g in fluid_gammas for b in cong_betas]
     variants += [f"{prefix[md]}_g{g}_zp{b}" for md in fluid_modes for g in fluid_gammas for b in zp_betas]
@@ -597,10 +598,19 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                     pf[okf] = acc / len(JITTER_KM)
                 elif md == "idw":
                     pf[okf] = fluid_idw(FX[ms], sand_hc[ms], wgt[ms], fxo[okf], q)
-                elif md in ("oa", "hoa"):
+                elif md in ("oa", "hoa", "jhoa", "j2hoa", "ihoa"):
                     # O/A contact model where training contacts are near; elsewhere the tree model.
-                    # 'oa': contact replaces the trees; 'hoa': logit average of contact and trees
-                    ph = fm.predict_proba(fxo[okf])[:, 1]
+                    # 'oa': contact replaces the trees; 'hoa': logit average of contact and trees;
+                    # 'jhoa' / 'j2hoa' / 'ihoa': the same with a smooth lateral fluid model instead of the bare trees
+                    # (trees averaged over positions shifted up to 0.4 / 1.0 km, or kernel interpolation of the wells)
+                    if md in ("jhoa", "j2hoa"):
+                        sc = 1.0 if md == "jhoa" else 2.5
+                        ph = np.mean([fm.predict_proba(fxo[okf] + np.array([ox * sc, oy * sc, 0, 0]))[:, 1]
+                                      for ox, oy in JITTER_KM], 0)
+                    elif md == "ihoa":
+                        ph = fluid_idw(FX[ms], sand_hc[ms], wgt[ms], fxo[okf], q)
+                    else:
+                        ph = fm.predict_proba(fxo[okf])[:, 1]
                     pc_, ks = fluid_contact(contacts, w, fxo[okf])
                     near = ks >= OA_MIN_W
                     if md == "oa":
