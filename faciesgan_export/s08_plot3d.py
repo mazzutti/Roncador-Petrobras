@@ -1088,6 +1088,11 @@ function sliceArrays(axis, idxFull) {
   }
   return { X, Y, Z, S };
 }
+function drapeOn() { return ntgTrace !== null && !!gd.data[ntgTrace] && gd.data[ntgTrace].visible === true; }
+function planeBar() {             // plane colour bar: upper half when the draped-map bar (lower half) is shown
+  return drapeOn() ? { len: 0.45, y: 0.76 } : { len: 0.6, y: 0.5 };
+}
+function placeBars() { const b = planeBar(); Plotly.restyle(gd, { 'colorbar.len': b.len, 'colorbar.y': b.y }, [0]); }
 function drawPlane(axis) {
   const a = sliceArrays(axis, pos[axis]);
   const upd = { x: [a.X], y: [a.Y], z: [a.Z], surfacecolor: [a.S], colorscale: [colorscale(prop)],
@@ -1095,7 +1100,7 @@ function drawPlane(axis) {
     cmin: [prop.kind === 'num' ? prop.lo : -0.5], cmax: [prop.kind === 'num' ? prop.hi : catMax()],
     hoverinfo: [prop.kind === 'num' ? 'all' : 'none'],
     hovertemplate: [prop.kind === 'num' ? prop.label + ': %{surfacecolor:.3f}<extra></extra>' : null],
-    colorbar: [{ title: { text: prop.label, side: 'right' }, len: 0.6, thickness: 14 }] };
+    colorbar: [{ title: { text: prop.label, side: 'right' }, ...planeBar(), thickness: 14 }] };
   Plotly.restyle(gd, upd, [axis]);
   $('v' + axis).textContent = axis < 2 ? planeLabel(axis) : ZU;
   $('n' + axis).value = planeNum(axis);
@@ -1669,6 +1674,7 @@ async function drawNTG() {
     const on = $('ntg3d').checked, H = hzGridXY();
     Plotly.restyle(gd, on ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [V], customdata: [V], colorscale: [ntgCS()], reversescale: [ntgRev()],
       cmin: vmin, cmax: vmax, 'colorbar.title.text': vname, hovertemplate: `${vname} %{customdata:.${fx}f}<extra></extra>`, visible: true } : { visible: false }, [ntgTrace]);
+    placeBars();
   }
   Plotly.Plots.resize(gd);
 }
@@ -1786,13 +1792,14 @@ async function drawProb() {
     const H = hzGridXY();
     Plotly.restyle(gd, $('pb3d').checked ? { x: [H.X], y: [H.Y], z: [ZT], surfacecolor: [Z], customdata: [Z], colorscale: [cs], reversescale: [rev],
       cmin: vmin, cmax: vmax, 'colorbar.title.text': vname, hovertemplate: `${vname} %{customdata:.3f}<extra></extra>`, visible: true } : { visible: false }, [ntgTrace]);
+    placeBars();
   }
   Plotly.Plots.resize(gd);
 }
 function closeNTG() {
   probOpen = false;
   ntgOpen = false; $('npanel').style.display = 'none';
-  if (ntgTrace !== null) Plotly.restyle(gd, { visible: false }, [ntgTrace]);
+  if (ntgTrace !== null) { Plotly.restyle(gd, { visible: false }, [ntgTrace]); placeBars(); }
   Plotly.Plots.resize(gd);
 }
 function closeFence() {
@@ -2008,7 +2015,7 @@ async function setDomain(name) {
     line: { color: '#1f3fbf', width: 6 }, marker: { size: 4, color: '#1f3fbf' } });
   ntgTrace = gd.data.length + lt.length;                 // NTG map draped on the top horizon
   lt.push({ type: 'surface', x: [[META.x[0]]], y: [[META.y[0]]], z: [[-GZ[0]]], visible: false, showlegend: false,
-    colorscale: 'Rainbow', cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG' }, len: 0.45, y: 0.25, thickness: 12 },
+    colorscale: 'Rainbow', cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG', side: 'right' }, len: 0.45, y: 0.24, thickness: 12 },
     hovertemplate: 'NTG %{customdata:.2f}<extra></extra>' });
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
