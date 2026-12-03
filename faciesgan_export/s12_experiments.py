@@ -384,17 +384,43 @@ def fit_trend(Z, d, w):
     return np.linalg.lstsq(A, Z * np.sqrt(w)[:, None], rcond=None)[0]
 
 
+def compaction_slope(Z, d, y, w, m):
+    """Slope (2,) of Z (n, 2) vs d shared by all classes (pooled within-class weighted regression on mask m) and
+    the reference depth (weighted median of d on m)."""
+    m = m & np.isfinite(d) & np.isfinite(y)
+    num, den = np.zeros(Z.shape[1]), 0.0
+    for c in np.unique(y[m]):
+        k = m & (y == c)
+        if k.sum() < 5:
+            continue
+        ww = w[k]
+        dc = d[k] - np.average(d[k], weights=ww)
+        num += (ww[:, None] * dc[:, None] * (Z[k] - np.average(Z[k], 0, weights=ww))).sum(0)
+        den += (ww * dc ** 2).sum()
+    o = np.argsort(d[m])
+    cw = np.cumsum(w[m][o])
+    return num / max(den, 1e-9), float(d[m][o][np.searchsorted(cw, cw[-1] / 2)])
+
+
+def detrend(Z, d, sl, d0):
+    dd = np.where(np.isfinite(d), d - d0, 0.0)
+    return Z - dd[:, None] * sl[None]
+
+
 def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra_scores=False, y_train=None,
         return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None,
         cong_betas=(), cong_th=None, cong_zone=None, trend_dvar=None, zone_prior=None, zp_betas=(),
-        litho_split=False, keep_cong=False):
+        litho_split=False, keep_cong=False, elastic_detrend=False):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
     up to 400 m -> fluidJ_g*; 'idw' smooth kernel interpolation of the wells' HC fraction -> fluidI_g*).
     facies_trend: depth trend per facies removed before the (AI, EI) KDE of the Bayesian member, as the
     per-facies depth trends of the Ji-Fi inversion: 'tvd' linear in TVDss per facies, 'tvdz' per facies and
-    zone, 'tbs' linear in the time below the seabed per facies."""
+    zone, 'tbs' linear in the time below the seabed per facies.
+    elastic_detrend: compaction trend of (AI, EI30) vs TVDSS removed before every KDE (Bayesian members of production
+    and litho split): ONE slope shared by all classes (pooled within-class regression on the training wells of the
+    fold, intercepts per class), referred to the training median TVDSS; cells without TVDSS are left unchanged."""
     zone, r, tbs = S.ZONE.values, S.R.values.astype(np.float32), S.TBS.values.astype(np.float32)
     # litho_split: lithology (conglomerate / clean sand / shaly / non-reservoir) from members WITHOUT absolute
     # depth (time below seabed) or the zone / lateral trends, then the clean-sand mass split into brine / oil /
@@ -416,12 +442,15 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     classes = np.unique(y[ok]).astype(int)
     ci = {c: n for n, c in enumerate(classes)}
     nc = len(classes)
+    Zraw = Zf.copy()
+    dtv = S.TVDSS.values.astype(float)
     if gassmann_w > 0:
         gi, gc, gd = gassmann_aug(S, F, y, keep_cong=keep_cong)
         gi_ok = ok[gi]
         gi, gc, gd = gi[gi_ok], gc[gi_ok], gd[gi_ok]
         Fa = F[gi] + gd
         Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)], 1)
+        Zaraw = Za.copy()
         print(f"  gassmann copies: {np.bincount(gc, minlength=10)[[2, 8, 9]]} (conglomerate, brine, oil)", flush=True)
         gl = np.where(np.isin(gc, (9, 10)), 8, gc)                         # lithology label of the copies
     FX = np.stack([S.X.values / 1000.0, S.Y.values / 1000.0, S.TVDSS.values / 50.0, zone], 1)
@@ -453,6 +482,11 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
             continue
         tr = ok & (wn != w)
         order = np.nonzero(te)[0][np.argsort(kt[te])]
+        if elastic_detrend:
+            sl, d0 = compaction_slope(Zraw, dtv, y, wgt, tr & np.isfinite(Zraw).all(1))
+            Zf = detrend(Zraw, dtv, sl, d0)
+            if gassmann_w > 0:
+                Za = detrend(Zaraw, dtv[gi], sl, d0)
         hgb = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15,
                                              min_samples_leaf=40, l2_regularization=1.0, random_state=0)
         hgb.fit(CTX[tr], y[tr].astype(int), sample_weight=wgt[tr])

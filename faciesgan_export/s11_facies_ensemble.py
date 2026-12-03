@@ -62,6 +62,9 @@ PREVIEW_DIR = _os.environ.get("FACIESGAN_PREVIEW_DIR", "preview_lf")
 # FACIESGAN_FLUID_SMOOTH: lateral fluid model before the O/A contacts. "" bare trees (production); jit / jit2: trees
 # averaged over 9 positions shifted up to 0.4 / 1.0 km; idw: kernel interpolation of the wells (s12 fluid_idw)
 FLUID_SMOOTH = _os.environ.get("FACIESGAN_FLUID_SMOOTH", "")
+# FACIESGAN_ELASTIC_DETREND=1: compaction trend of (AI, EI30) vs TVDSS (one slope shared by all classes, s12
+# compaction_slope) removed from the wells and the cube before the KDE members
+ELASTIC_DETREND = _os.environ.get("FACIESGAN_ELASTIC_DETREND", "0") == "1"
 
 
 def zone_prior_factors(zone, y, wgt, okf, classes):
@@ -165,6 +168,14 @@ def main(test=False, dump_section=None, preview=None):
     vpvs_med = float(np.exp(np.nanmedian(F[okf, 1])))
     Zf = np.stack([F[:, 0], ei_log(F, vpvs_med)], 1)
     okz = okf & np.isfinite(Zf).all(1)
+    detr = None
+    if ELASTIC_DETREND:
+        from faciesgan_export.s12_experiments import compaction_slope, detrend
+        sl, d0 = compaction_slope(Zf, S.TVDSS.values.astype(float), y, wgt, okz)
+        Zf = detrend(Zf, S.TVDSS.values.astype(float), sl, d0)
+        detr = (sl, d0)
+        print(f"elastic detrend ON: slope per 100 m {np.round(sl * 100, 4)} (log AI, log EI30), reference TVDSS {d0:.0f} m",
+              flush=True)
 
     clf = gbc().fit(X[okf], y[okf].astype(int), sample_weight=wgt[okf])
     classes = clf.classes_
@@ -194,6 +205,8 @@ def main(test=False, dump_section=None, preview=None):
         gi, gc, gd = gassmann_aug(S.assign(KT=S.K + S.TIEK), F, y, keep_cong=True)
         Fa = F[gi] + gd
         Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)], 1)
+        if detr is not None:
+            Za = detrend(Za, S.TVDSS.values.astype(float)[gi], *detr)
         gk = okz[gi] & np.isfinite(Za).all(1)
         gi, gc, Za = gi[gk], gc[gk], Za[gk]
         print(f"gassmann copies (weight {GASSMANN_CONG}): conglomerate {(gc == 2).sum()}, brine {(gc == 8).sum()}, "
@@ -260,7 +273,7 @@ def main(test=False, dump_section=None, preview=None):
     print(f"classes {list(classes)}, VP/VS median {vpvs_med:.2f}, facies zones {sorted(fac_zones)}", flush=True)
 
     state = dict(nil=nil, ils=ils, xls=xls, ts=ts, hs=hs, scale=scale, trends=trends, clf=clf, hgb=hgb,
-                 classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, fmod=fmod, q_hc=q_hc, fluid_train=fluid_train,
+                 classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, detr=detr, fmod=fmod, q_hc=q_hc, fluid_train=fluid_train,
                  contacts=contacts, zprior=zone_prior_factors(zone, y, wgt, okf, classes),
                  fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
                  dump=dump_section is not None, lit=lit, preview=preview)
@@ -350,6 +363,9 @@ def apply_sections(st, sections):
             lg[p] = m3.ravel()
         Fs = np.stack([lg["AI"], lg["VPVS"], lg["RHO"]], 1)
         Zs = np.stack([Fs[:, 0], ei_log(Fs, vpvs_med)], 1)
+        if st.get("detr") is not None:
+            from faciesgan_export.s12_experiments import detrend
+            Zs = detrend(Zs, np.asarray(dep[i], float).ravel(), *st["detr"])
         valid = np.isfinite(Zs).all(1)
         i0 = np.clip(np.rint((Zs[:, 0] - lo[0]) / (hi[0] - lo[0]) * (KDE_GRID - 1)), 0, KDE_GRID - 1)
         i1 = np.clip(np.rint((Zs[:, 1] - lo[1]) / (hi[1] - lo[1]) * (KDE_GRID - 1)), 0, KDE_GRID - 1)
