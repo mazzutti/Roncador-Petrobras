@@ -846,8 +846,13 @@ function planeNum(a) {         // value of the numeric box of plane a (Petrel or
   if (a === 1) return ilxlMode() ? petrelXL(META.gxl[pos[1]]) : META.gxl[pos[1]];
   return Math.round(GZ[pos[2]]);
 }
+// slider value <-> plane index: the inline slider is mirrored in Petrel mode (Petrel IL grows as the internal
+// inline decreases), so moving right always increases the number shown
+const flipS = a => a === 0 && ilxlMode();
+const s2i = (a, v) => flipS(a) ? +$('s' + a).max - v : v;
+const i2s = (a, i) => flipS(a) ? +$('s' + a).max - i : i;
 function setPlane(a, i) {
-  const s = $('s' + a); pos[a] = Math.max(0, Math.min(+s.max, i)); s.value = pos[a]; drawPlane(a);
+  const s = $('s' + a); pos[a] = Math.max(0, Math.min(+s.max, i)); s.value = i2s(a, pos[a]); drawPlane(a);
 }
 function gotoPlane(a, v) {     // nearest plane to the typed number
   if (!isFinite(v)) return;
@@ -875,7 +880,7 @@ function applyAxes() {
     u[`scene.${k}.title.text`] = v.title; u[`scene.${k}.tickmode`] = v.tickmode;
     u[`scene.${k}.tickvals`] = v.tickvals; u[`scene.${k}.ticktext`] = v.ticktext; });
   Plotly.relayout(gd, u);
-  $('s0').style.direction = ilxlMode() ? 'rtl' : 'ltr';
+  $('s0').value = i2s(0, pos[0]);
   [0, 1].forEach(a => { $('v' + a).textContent = planeLabel(a); $('n' + a).value = planeNum(a); });
   if (probOpen) drawProb(); else if (ntgOpen) drawNTG();
 }
@@ -1385,7 +1390,7 @@ async function showWell(name, noMove) {
     const near = (arr, v) => arr.reduce((b, a, i) => Math.abs(a - v) < Math.abs(arr[b] - v) ? i : b, 0);
     pos[0] = near(META.gy, d.y); pos[1] = near(META.gx, d.x);
     const zmid = 0.5 * (d.z[0] + d.z[d.z.length - 1]); pos[2] = near(GZ, zmid);
-    [0, 1, 2].forEach(a => { $('s' + a).value = pos[a]; drawPlane(a); });
+    [0, 1, 2].forEach(a => { $('s' + a).value = i2s(a, pos[a]); drawPlane(a); });
   }
 }
 
@@ -1807,8 +1812,8 @@ async function setDomain(name) {
   PROPS.forEach(p => sel.insertAdjacentHTML('beforeend', `<option value="${p.key}">${p.label}</option>`));
   sel.onchange = async () => { await setProp(sel.value); savePrefs(); };
   [GI, GJ, GK].forEach((n, a) => {
-    const s = $('s' + a); s.min = 0; s.max = n - 1; s.step = 1; s.value = pos[a];
-    s.oninput = () => { pos[a] = +s.value; drawPlane(a); };
+    const s = $('s' + a); s.min = 0; s.max = n - 1; s.step = 1; s.value = i2s(a, pos[a]);
+    s.oninput = () => { pos[a] = s2i(a, +s.value); drawPlane(a); };
     $('on' + a).onchange = e => { Plotly.restyle(gd, { visible: e.target.checked }, [a]); drawHzLines(); };
   });
   document.querySelectorAll('.stepper button').forEach(b => {
