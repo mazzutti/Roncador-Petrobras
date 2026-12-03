@@ -33,12 +33,16 @@ from plotly.offline import get_plotlyjs
 from faciesgan_export import config as C
 from faciesgan_export import readers as R
 
-F4 = C.FACIES4_DISPLAY
+# Facies colours of the Ji-Fi / Petrel facies template (apresentacao_roncador_oficial.pdf, CENPES 2018: well tracks
+# Facies_petrofisica9 / Facies_Ji_Fi22 of RO_033 and RJS_513 p. 48 / 55, section p. 41); FAC4 uses the same colours
+# (non-reservoir = UNR grey, shaly = olive, brine = yellow, HC = oil green)
 F7_CODES = [2, 7, 8, 9, 10, 12, 13]
-F7_DISPLAY = {2: ("Areia conglomerática", "#f58231"), 7: ("Arenito argiloso", "#ffe119"),
-              8: ("Arenito com água (brine)", "#4363d8"), 9: ("Arenito com óleo", "#e6194b"),
-              10: ("Arenito com gás", "#f032e6"), 12: ("Não-reservatório inferior (LNR)", "#4d4d4d"),
-              13: ("Não-reservatório superior (UNR)", "#8c8c8c")}
+F7_DISPLAY = {2: ("Areia conglomerática", "#f83058"), 7: ("Arenito argiloso", "#606000"),
+              8: ("Arenito com água (brine)", "#f8f860"), 9: ("Arenito com óleo", "#388838"),
+              10: ("Arenito com gás", "#f80000"), 12: ("Não-reservatório inferior (LNR)", "#606040"),
+              13: ("Não-reservatório superior (UNR)", "#909078")}
+F4 = {**C.FACIES4_DISPLAY, **{k: (C.FACIES4_DISPLAY[k][0], col) for k, col in
+                              ((0, "#909078"), (1, "#606000"), (2, "#f8f860"), (3, "#388838"))}}
 WATER_COL = F4[4][1]
 # (file, label, kind, colorscale)
 PROPS = [("fac4", "FAC4 – fácies FaciesGAN", "cat4", None),
@@ -890,7 +894,7 @@ async function loadIv() {
 }
 const pfind = key => PROPS.find(p => p.key === key);
 let wellNR = null;            // user colour of the non-reservoir well cylinders (null = automatic)
-const STORE = 'roncador3d.colors';
+const STORE = 'roncador3d.colors.jifi';   // new key with the Ji-Fi palette: colours saved before are not reapplied
 function saveColors() {
   try {
     localStorage.setItem(STORE, JSON.stringify({ props: Object.fromEntries(PROPS.filter(p => p.colors).map(p => [p.key, p.colors])),
