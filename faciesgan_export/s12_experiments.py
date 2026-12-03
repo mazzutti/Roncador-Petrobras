@@ -410,7 +410,7 @@ def detrend(Z, d, sl, d0):
 def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra_scores=False, y_train=None,
         return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None,
         cong_betas=(), cong_th=None, cong_zone=None, trend_dvar=None, zone_prior=None, zp_betas=(),
-        litho_split=False, keep_cong=False, elastic_detrend=False):
+        litho_split=False, keep_cong=False, elastic_detrend=False, kde_rho=False, gbc_inv=False):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
@@ -420,7 +420,10 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     zone, 'tbs' linear in the time below the seabed per facies.
     elastic_detrend: compaction trend of (AI, EI30) vs TVDSS removed before every KDE (Bayesian members of production
     and litho split): ONE slope shared by all classes (pooled within-class regression on the training wells of the
-    fold, intercepts per class), referred to the training median TVDSS; cells without TVDSS are left unchanged."""
+    fold, intercepts per class), referred to the training median TVDSS; cells without TVDSS are left unchanged.
+    kde_rho: the KDE likelihoods are 3-D (log AI, log EI30, log RHO of the inversion) instead of (AI, EI30).
+    gbc_inv: the inverted log AI / VpVs / RHO are added to the features of the seismic GBC members (pg and the
+    depth-free lithology pgn)."""
     zone, r, tbs = S.ZONE.values, S.R.values.astype(np.float32), S.TBS.values.astype(np.float32)
     # litho_split: lithology (conglomerate / clean sand / shaly / non-reservoir) from members WITHOUT absolute
     # depth (time below seabed) or the zone / lateral trends, then the clean-sand mass split into brine / oil /
@@ -428,6 +431,8 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     trends = {p: Trend(S, p) for p in PROPS}
     T = np.stack([trends[p](zone, r, tbs, S.X.values, S.Y.values) for p in PROPS], 1)
     XG = build_X(SE, zone, r, tbs, T)
+    if gbc_inv:
+        XG = np.hstack([XG, F.astype(np.float32)])
     CTX = np.hstack([np.eye(NZONE)[zone], r[:, None], tbs[:, None] / 1000.0, T]).astype(np.float32)
     y = S.FAC7.values.copy() if y_train is None else np.asarray(y_train, float).copy()
     if merge_shaly:
@@ -438,7 +443,7 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     wgt = np.where(jifi, 1.0, DERIVED_WEIGHT)
     wn, sw, kt = S.WELL.values, S.SW.values, S.KT.values
     vpvs_med = float(np.exp(np.nanmedian(F[ok, 1])))
-    Zf = np.stack([F[:, 0], ei_log(F, vpvs_med)], 1)
+    Zf = np.stack([F[:, 0], ei_log(F, vpvs_med)] + ([F[:, 2]] if kde_rho else []), 1)
     classes = np.unique(y[ok]).astype(int)
     ci = {c: n for n, c in enumerate(classes)}
     nc = len(classes)
@@ -449,7 +454,7 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         gi_ok = ok[gi]
         gi, gc, gd = gi[gi_ok], gc[gi_ok], gd[gi_ok]
         Fa = F[gi] + gd
-        Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)], 1)
+        Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)] + ([Fa[:, 2]] if kde_rho else []), 1)
         Zaraw = Za.copy()
         print(f"  gassmann copies: {np.bincount(gc, minlength=10)[[2, 8, 9]]} (conglomerate, brine, oil)", flush=True)
         gl = np.where(np.isin(gc, (9, 10)), 8, gc)                         # lithology label of the copies
@@ -471,6 +476,8 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         yl = np.where(np.isin(y, (9, 10)), 8.0, y)                       # clean sand = brine + oil + gas
         lcl = [c for c in classes if c not in (9, 10)]
         XGn = build_X(SE, zone, r, np.zeros_like(tbs), np.zeros_like(T))
+        if gbc_inv:
+            XGn = np.hstack([XGn, F.astype(np.float32)])
         CTXn = np.hstack([np.eye(NZONE)[zone], r[:, None]]).astype(np.float32)
     preds = {v: np.full(len(S), np.nan) for v in variants}
     posts = {v: np.full((len(S), nc), np.nan) for v in variants} if return_post else None

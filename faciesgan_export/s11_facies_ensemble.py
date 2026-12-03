@@ -65,6 +65,12 @@ FLUID_SMOOTH = _os.environ.get("FACIESGAN_FLUID_SMOOTH", "")
 # FACIESGAN_ELASTIC_DETREND=1: compaction trend of (AI, EI30) vs TVDSS (one slope shared by all classes, s12
 # compaction_slope) removed from the wells and the cube before the KDE members
 ELASTIC_DETREND = _os.environ.get("FACIESGAN_ELASTIC_DETREND", "0") == "1"
+# FACIESGAN_KDE_RHO=1: 3-D KDE likelihood (log AI, log EI30, log RHO of the inversion) on a KDE_GRID3^3 table
+# FACIESGAN_GBC_INV=1: inverted log AI / VpVs / RHO added to the features of the seismic GBC members (s12 gbc_inv)
+KDE_RHO = _os.environ.get("FACIESGAN_KDE_RHO", "0") == "1"
+GBC_INV = _os.environ.get("FACIESGAN_GBC_INV", "0") == "1"
+KDE_GRID3 = 48
+KDE_ND, KDE_NG = (3, KDE_GRID3) if KDE_RHO else (2, KDE_GRID)
 
 
 def zone_prior_factors(zone, y, wgt, okf, classes):
@@ -160,13 +166,15 @@ def main(test=False, dump_section=None, preview=None):
     trends = {p: Trend(S, p) for p in PROPS}
     T = np.stack([trends[p](zone, r, tbs, S.X.values, S.Y.values) for p in PROPS], 1)
     X = build_X(seis, zone, r, tbs, T)
+    if GBC_INV:
+        X = np.hstack([X, F.astype(np.float32)])
     CTX = np.hstack([np.eye(NZONE)[zone], r[:, None], tbs[:, None] / 1000.0, T]).astype(np.float32)
     y = S.FAC7.values
     okf = np.isfinite(y)
     jifi = S.JIFI.values.astype(bool)
     wgt = np.where(jifi, 1.0, DERIVED_WEIGHT)
     vpvs_med = float(np.exp(np.nanmedian(F[okf, 1])))
-    Zf = np.stack([F[:, 0], ei_log(F, vpvs_med)], 1)
+    Zf = np.stack([F[:, 0], ei_log(F, vpvs_med)] + ([F[:, 2]] if KDE_RHO else []), 1)
     okz = okf & np.isfinite(Zf).all(1)
     detr = None
     if ELASTIC_DETREND:
@@ -197,14 +205,14 @@ def main(test=False, dump_section=None, preview=None):
     P /= P.sum(1, keepdims=True)
     # tabulated KDE likelihood p(AI, EI30 | class, zone) on a regular grid
     lo, hi = np.percentile(Zf[okz], 0.5, 0) - 0.05, np.percentile(Zf[okz], 99.5, 0) + 0.05
-    g0, g1 = np.linspace(lo[0], hi[0], KDE_GRID), np.linspace(lo[1], hi[1], KDE_GRID)
-    G0, G1 = np.meshgrid(g0, g1, indexing="ij")
-    pts = np.stack([G0.ravel(), G1.ravel()])
+    GG = np.meshgrid(*[np.linspace(lo[d], hi[d], KDE_NG) for d in range(KDE_ND)], indexing="ij")
+    pts = np.stack([g.ravel() for g in GG])
+    tshape = (KDE_NG,) * KDE_ND
     if GASSMANN_CONG > 0:
         from faciesgan_export.s12_experiments import gassmann_aug
         gi, gc, gd = gassmann_aug(S.assign(KT=S.K + S.TIEK), F, y, keep_cong=True)
         Fa = F[gi] + gd
-        Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)], 1)
+        Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)] + ([Fa[:, 2]] if KDE_RHO else []), 1)
         if detr is not None:
             Za = detrend(Za, S.TVDSS.values.astype(float)[gi], *detr)
         gk = okz[gi] & np.isfinite(Za).all(1)
@@ -220,7 +228,7 @@ def main(test=False, dump_section=None, preview=None):
                 ga &= zone[gi] == zz
             p_, w_ = np.vstack([p_, Za[ga]]), np.concatenate([w_, GASSMANN_CONG * wgt[gi][ga]])
         return p_, w_
-    LT = np.ones((NZONE, nc, KDE_GRID, KDE_GRID))
+    LT = np.ones((NZONE, nc) + tshape)
     for zz in range(NZONE):
         for c in classes:
             m = okz & (zone == zz) & (y == c)
@@ -228,17 +236,19 @@ def main(test=False, dump_section=None, preview=None):
                 m = okz & (y == c)
             if m.sum() >= 10:
                 p_, w_ = kde_pts(m, y, gc if GASSMANN_CONG > 0 else None, c, zz)
-                LT[zz, ci[c]] = gaussian_kde(p_.T, weights=w_)(pts).reshape(KDE_GRID, KDE_GRID) + 1e-12
+                LT[zz, ci[c]] = gaussian_kde(p_.T, weights=w_)(pts).reshape(tshape) + 1e-12
     lit = None
     if LITHO_SPLIT:
         yl = np.where(np.isin(y, HC), 8.0, y)
         Xn = build_X(seis, zone, r, np.zeros_like(tbs), np.zeros_like(T))
+        if GBC_INV:
+            Xn = np.hstack([Xn, F.astype(np.float32)])
         clf_n = gbc().fit(Xn[okf], yl[okf].astype(int), sample_weight=wgt[okf])
         CTXn = np.hstack([np.eye(NZONE)[zone], r[:, None]]).astype(np.float32)
         hgb_n = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=40,
                                                l2_regularization=1.0, random_state=0).fit(CTXn[okf], yl[okf].astype(int),
                                                                                          sample_weight=wgt[okf])
-        LTn = np.full((NZONE, nc, KDE_GRID, KDE_GRID), 1e-12)
+        LTn = np.full((NZONE, nc) + tshape, 1e-12)
         for zz in range(NZONE):
             for c in classes:
                 if c in HC:
@@ -248,7 +258,7 @@ def main(test=False, dump_section=None, preview=None):
                     m = okz & (yl == c)
                 if m.sum() >= 10:
                     p_, w_ = kde_pts(m, yl, np.where(np.isin(gc, HC), 8, gc) if GASSMANN_CONG > 0 else None, c, zz)
-                    LTn[zz, ci[c]] = gaussian_kde(p_.T, weights=w_)(pts).reshape(KDE_GRID, KDE_GRID) + 1e-12
+                    LTn[zz, ci[c]] = gaussian_kde(p_.T, weights=w_)(pts).reshape(tshape) + 1e-12
         lit = dict(clf=clf_n, hgb=hgb_n, LT=LTn, gcols=[ci[c] for c in clf_n.classes_], hcols=[ci[c] for c in hgb_n.classes_])
         print(f"litho split ON ({LITHO_MODE}): lithology classes {list(clf_n.classes_)} without depth / trends", flush=True)
     # fluid model p(HC | X, Y, TVDSS, zone) on the sand cells: re-weights only the brine/HC split
@@ -352,7 +362,6 @@ def apply_sections(st, sections):
         Tm = np.stack([trends[p](zf, rf, tb, x, yy) for p in PROPS], 1)
         sf = seismic_features(cubes, scale, i, jj, kk)
         Xs = build_X(sf, zf, rf, tb, Tm)
-        pg = clf.predict_proba(Xs)
         pc = hgb.predict_proba(np.hstack([np.eye(NZONE)[zf], rf[:, None], tb[:, None] / 1000.0, Tm]).astype(np.float32))
         # inverted properties of the section: (nxl, nt) logs, 3-sample mean
         lg = {p: np.log(np.clip(np.asarray(inv[p][i], float), 1e-6, None)) for p in ("AI", "VPVS", "RHO")}
@@ -362,16 +371,17 @@ def apply_sections(st, sections):
             m3[:, 1:-1] = (a[:, :-2] + a[:, 1:-1] + a[:, 2:]) / 3.0
             lg[p] = m3.ravel()
         Fs = np.stack([lg["AI"], lg["VPVS"], lg["RHO"]], 1)
-        Zs = np.stack([Fs[:, 0], ei_log(Fs, vpvs_med)], 1)
+        if GBC_INV:
+            Xs = np.hstack([Xs, Fs.astype(np.float32)])
+        pg = clf.predict_proba(Xs)
+        Zs = np.stack([Fs[:, 0], ei_log(Fs, vpvs_med)] + ([Fs[:, 2]] if KDE_RHO else []), 1)
         if st.get("detr") is not None:
             from faciesgan_export.s12_experiments import detrend
             Zs = detrend(Zs, np.asarray(dep[i], float).ravel(), *st["detr"])
         valid = np.isfinite(Zs).all(1)
-        i0 = np.clip(np.rint((Zs[:, 0] - lo[0]) / (hi[0] - lo[0]) * (KDE_GRID - 1)), 0, KDE_GRID - 1)
-        i1 = np.clip(np.rint((Zs[:, 1] - lo[1]) / (hi[1] - lo[1]) * (KDE_GRID - 1)), 0, KDE_GRID - 1)
-        i0 = np.nan_to_num(i0).astype(int)
-        i1 = np.nan_to_num(i1).astype(int)
-        L = LT[zf[:, None], np.arange(nc)[None], i0[:, None], i1[:, None]]
+        ix = tuple(np.nan_to_num(np.clip(np.rint((Zs[:, d] - lo[d]) / (hi[d] - lo[d]) * (KDE_NG - 1)), 0, KDE_NG - 1))
+                   .astype(int)[:, None] for d in range(KDE_ND))
+        L = LT[(zf[:, None], np.arange(nc)[None]) + ix]
         L[~valid] = 1.0
         pb = (L ** ALPHA) * pc
         pb /= pb.sum(1, keepdims=True)
@@ -393,10 +403,11 @@ def apply_sections(st, sections):
         if lit:                                            # lithology without depth; fluid split from the posterior
             z0 = np.zeros_like(tb)
             pgn = np.zeros((len(zf), nc))
-            pgn[:, lit["gcols"]] = lit["clf"].predict_proba(build_X(sf, zf, rf, z0, np.zeros_like(Tm)))
+            Xsn = build_X(sf, zf, rf, z0, np.zeros_like(Tm))
+            pgn[:, lit["gcols"]] = lit["clf"].predict_proba(np.hstack([Xsn, Fs.astype(np.float32)]) if GBC_INV else Xsn)
             pcn = np.zeros((len(zf), nc))
             pcn[:, lit["hcols"]] = lit["hgb"].predict_proba(np.hstack([np.eye(NZONE)[zf], rf[:, None]]).astype(np.float32))
-            Ln = lit["LT"][zf[:, None], np.arange(nc)[None], i0[:, None], i1[:, None]]
+            Ln = lit["LT"][(zf[:, None], np.arange(nc)[None]) + ix]
             Ln[~valid] = 1.0
             pbn = (Ln ** ALPHA) * pcn
             pbn[:, hcm] = 0.0
