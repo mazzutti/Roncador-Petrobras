@@ -267,8 +267,9 @@ def gassmann(vp, vs, rho, phi, sw, vsh, sw_new):
     return vp2, vs2, rho2
 
 
-def gassmann_aug(S, F, y):
-    """Fluid-substituted copies: rows (index into S, new class, dF (n,3))."""
+def gassmann_aug(S, F, y, keep_cong=False):
+    """Fluid-substituted copies: rows (index into S, new class, dF (n,3)). keep_cong: the substituted copies of the
+    conglomerate stay conglomerate (class 2; lithology, any fluid) instead of becoming brine / oil sand."""
     vp, vs, rho, phi, sw, vsh = (S[c].values.astype(float) for c in ("VP", "VS", "RHO", "PHI", "SW", "VSH"))
     good = np.isfinite(vp) & np.isfinite(vs) & (vs > 0.3) & np.isfinite(rho) & np.isfinite(phi) & np.isfinite(sw)
     hc = good & (np.isin(y, HC) | ((y == 2) & (sw < 0.5)))
@@ -281,7 +282,8 @@ def gassmann_aug(S, F, y):
                       np.log(vp2 / vs2) - np.log(vp[idx] / vs[idx]),
                       np.log(rho2) - np.log(rho[idx])], 1)
         ok = np.isfinite(d).all(1)
-        out_i.append(idx[ok]); out_c.append(np.full(ok.sum(), cnew)); out_d.append(d[ok])
+        cc = np.where((y[idx] == 2) & keep_cong, 2, cnew)
+        out_i.append(idx[ok]); out_c.append(cc[ok]); out_d.append(d[ok])
     idx, cn, d = np.concatenate(out_i), np.concatenate(out_c), np.concatenate(out_d)
     # band-limit the change like the inversion (3-sample mean along each well column)
     key = S.WELL.values[idx]
@@ -384,7 +386,8 @@ def fit_trend(Z, d, w):
 
 def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra_scores=False, y_train=None,
         return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None,
-        cong_betas=(), cong_th=None, cong_zone=None, trend_dvar=None, zone_prior=None, zp_betas=()):
+        cong_betas=(), cong_th=None, cong_zone=None, trend_dvar=None, zone_prior=None, zp_betas=(),
+        litho_split=False, keep_cong=False):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
@@ -393,6 +396,9 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     per-facies depth trends of the Ji-Fi inversion: 'tvd' linear in TVDss per facies, 'tvdz' per facies and
     zone, 'tbs' linear in the time below the seabed per facies."""
     zone, r, tbs = S.ZONE.values, S.R.values.astype(np.float32), S.TBS.values.astype(np.float32)
+    # litho_split: lithology (conglomerate / clean sand / shaly / non-reservoir) from members WITHOUT absolute
+    # depth (time below seabed) or the zone / lateral trends, then the clean-sand mass split into brine / oil /
+    # gas by the production (depth-, fluid- and contact-aware) posterior -> variant *_lf
     trends = {p: Trend(S, p) for p in PROPS}
     T = np.stack([trends[p](zone, r, tbs, S.X.values, S.Y.values) for p in PROPS], 1)
     XG = build_X(SE, zone, r, tbs, T)
@@ -411,12 +417,13 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     ci = {c: n for n, c in enumerate(classes)}
     nc = len(classes)
     if gassmann_w > 0:
-        gi, gc, gd = gassmann_aug(S, F, y)
+        gi, gc, gd = gassmann_aug(S, F, y, keep_cong=keep_cong)
         gi_ok = ok[gi]
         gi, gc, gd = gi[gi_ok], gc[gi_ok], gd[gi_ok]
         Fa = F[gi] + gd
         Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)], 1)
-        print(f"  gassmann copies: {np.bincount(gc)[[8, 9]]} (brine, oil)", flush=True)
+        print(f"  gassmann copies: {np.bincount(gc, minlength=10)[[2, 8, 9]]} (conglomerate, brine, oil)", flush=True)
+        gl = np.where(np.isin(gc, (9, 10)), 8, gc)                         # lithology label of the copies
     FX = np.stack([S.X.values / 1000.0, S.Y.values / 1000.0, S.TVDSS.values / 50.0, zone], 1)
     sand_hc = np.isin(y, HC) | ((y == 2) & (sw < 0.5))
     sand = np.isin(y, SAND)
@@ -424,6 +431,17 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     variants = ["ens3_markov"] + [f"{prefix[md]}_g{g}" for md in fluid_modes for g in fluid_gammas]
     variants += [f"{prefix[md]}_g{g}_cb{b}" for md in fluid_modes for g in fluid_gammas for b in cong_betas]
     variants += [f"{prefix[md]}_g{g}_zp{b}" for md in fluid_modes for g in fluid_gammas for b in zp_betas]
+    if litho_split:
+        variants += [f"{prefix[md]}_g{g}_lf" for md in fluid_modes for g in fluid_gammas]
+        variants += [f"{prefix[md]}_g{g}_lf_zp{b}" for md in fluid_modes for g in fluid_gammas for b in zp_betas]
+        # *_lfs: only the conglomerate share of the sand comes from the depth-free lithology; sand vs the other
+        # classes and the brine / oil / gas split stay as in production
+        variants += [f"{prefix[md]}_g{g}_lfs{z}" for md in fluid_modes for g in fluid_gammas
+                     for z in [""] + [f"_zp{b}" for b in zp_betas]]
+        yl = np.where(np.isin(y, (9, 10)), 8.0, y)                       # clean sand = brine + oil + gas
+        lcl = [c for c in classes if c not in (9, 10)]
+        XGn = build_X(SE, zone, r, np.zeros_like(tbs), np.zeros_like(T))
+        CTXn = np.hstack([np.eye(NZONE)[zone], r[:, None]]).astype(np.float32)
     preds = {v: np.full(len(S), np.nan) for v in variants}
     posts = {v: np.full((len(S), nc), np.nan) for v in variants} if return_post else None
     reals = {v: np.full((len(S), n_real), np.nan) for v in variants} if n_real else None
@@ -513,6 +531,33 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
             for a, b in zip(seg[:-1], seg[1:]):
                 reals[v][order[a:b]] = classes[ffbs(psi[a:b], P, n_real, rng)].T
         e = (pg + pb + pc) / 3
+        if litho_split:
+            hn = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15,
+                                                min_samples_leaf=40, l2_regularization=1.0, random_state=0)
+            hn.fit(CTXn[tr], yl[tr].astype(int), sample_weight=wgt[tr])
+            pcn = np.zeros((len(order), nc))
+            pcn[:, [ci[c] for c in hn.classes_]] = hn.predict_proba(CTXn[order])
+            gn = gbc().fit(XGn[tr], yl[tr].astype(int), sample_weight=wgt[tr])
+            pgn = np.zeros((len(order), nc))
+            pgn[:, [ci[c] for c in gn.classes_]] = gn.predict_proba(XGn[order])
+            Ln = np.full((len(order), nc), 1e-12)
+            for zz in np.unique(zo):
+                ez = zo == zz
+                for c in lcl:
+                    m = tr & (zone == zz) & (yl == c)
+                    if m.sum() < 10:
+                        m = tr & (yl == c)
+                    pts, ww = Zf[m], wgt[m]
+                    if gassmann_w > 0:                    # both fluids in every lithology cloud
+                        ga = (gl == c) & (wn[gi] != w) & ((zone[gi] == zz) if (tr & (zone == zz) & (yl == c)).sum() >= 10 else True)
+                        pts = np.vstack([pts, Za[ga]])
+                        ww = np.concatenate([ww, gassmann_w * wgt[gi][ga]])
+                    if len(pts) >= 10:
+                        Ln[ez, ci[c]] = gaussian_kde(pts.T, weights=ww)(Zf[order][ez].T) + 1e-12
+            pbn = (Ln ** 0.5) * pcn
+            pbn[:, [ci[c] for c in classes if c in (9, 10)]] = 0.0
+            pbn /= pbn.sum(1, keepdims=True)
+            eL = (pgn + pbn + pcn) / 3                                    # columns 9, 10 empty, 8 = clean sand
         cfac = np.ones(len(order))
         if cong_betas:
             from sklearn.linear_model import LogisticRegression
@@ -582,6 +627,58 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                         sample(e2, v)
                     if return_post:
                         posts[v][order] = po
+                    if litho_split:
+                        sh = e2[:, fl] / e2[:, fl].sum(1, keepdims=True).clip(1e-12)
+                        e4 = eL.copy()
+                        e4[:, fl] = eL[:, [ci[8]]] * sh
+                        e4 /= e4.sum(1, keepdims=True)
+                        po = markov(e4)
+                        v = f"{prefix[md]}_g{g_}_lf"
+                        preds[v][order] = classes[po.argmax(1)]
+                        if return_post:
+                            posts[v][order] = po
+                        sdc = [ci[c] for c in SAND if c in ci]
+                        tot_s = e2[:, sdc].sum(1)
+                        cs = eL[:, ci[2]] / (eL[:, ci[2]] + eL[:, ci[8]]).clip(1e-12)
+                        e6 = e2.copy()
+                        e6[:, ci[2]] = tot_s * cs
+                        e6[:, fl] = (tot_s * (1 - cs))[:, None] * sh
+                        e6 /= e6.sum(1, keepdims=True)
+                        for b_ in [None] + list(zp_betas):
+                            e7 = e6.copy()
+                            if b_ is not None:
+                                for zz, tgt in zone_prior.items():
+                                    mz_ = zone[order] == zz
+                                    if not mz_.any():
+                                        continue
+                                    ptr = np.array([wgt[tr & (zone == zz) & (y == c)].sum() for c in classes]) + 1e-3
+                                    ptr /= ptr.sum()
+                                    tv = np.array([max(tgt.get(int(c), 0.0), 0.01) for c in classes])
+                                    tv /= tv.sum()
+                                    e7[mz_] *= (tv / ptr)[None] ** b_
+                                e7 /= e7.sum(1, keepdims=True)
+                            po = markov(e7)
+                            v = f"{prefix[md]}_g{g_}_lfs" + ("" if b_ is None else f"_zp{b_}")
+                            preds[v][order] = classes[po.argmax(1)]
+                            if return_post:
+                                posts[v][order] = po
+                        for b_ in zp_betas:                           # + the RO200 zone prior (production)
+                            e5 = e4.copy()
+                            for zz, tgt in zone_prior.items():
+                                mz_ = zone[order] == zz
+                                if not mz_.any():
+                                    continue
+                                ptr = np.array([wgt[tr & (zone == zz) & (y == c)].sum() for c in classes]) + 1e-3
+                                ptr /= ptr.sum()
+                                tv = np.array([max(tgt.get(int(c), 0.0), 0.01) for c in classes])
+                                tv /= tv.sum()
+                                e5[mz_] *= (tv / ptr)[None] ** b_
+                            e5 /= e5.sum(1, keepdims=True)
+                            po = markov(e5)
+                            v = f"{prefix[md]}_g{g_}_lf_zp{b_}"
+                            preds[v][order] = classes[po.argmax(1)]
+                            if return_post:
+                                posts[v][order] = po
                     for b_ in zp_betas:
                         # fixed facies proportions per zone (Ji-Fi style): evidence x (target / training
                         # proportion of the zone) ** beta in the cells of that zone

@@ -49,6 +49,16 @@ OA_L_KM, OA_H_M, OA_MIN_W = 1.5, 15.0, 0.2
 # HC recall 0 -> 0.39, predicted sand 0 -> 3 % (wells 4 %), FAC4 77.2 -> 76.9 %. FACIESGAN_ZONE_PRIOR_BETA=0 = off.
 ZONE_PRIOR = {"Ksis": {13: 0.755, 7: 0.12, 9: 0.073, 10: 0.05}}       # keyed by the zone's top horizon
 ZONE_PRIOR_BETA = float(_os.environ.get("FACIESGAN_ZONE_PRIOR_BETA", "0.5"))
+# lithology / fluid split (test, off by default): lithology (conglomerate / clean sand / shaly / non-reservoir)
+# from members WITHOUT absolute depth or zone / lateral trends; the clean-sand mass split into brine / oil / gas
+# by the depth-, fluid- and contact-aware posterior (see scripts/lowo_litho_split.py)
+# FACIESGAN_LITHO_SPLIT: 0 off, 1 / full = all lithology classes, sand = only the conglomerate share of the sand
+LITHO_MODE = {"1": "full", "full": "full", "sand": "sand"}.get(_os.environ.get("FACIESGAN_LITHO_SPLIT", "0"))
+LITHO_SPLIT = LITHO_MODE is not None
+# FACIESGAN_GASSMANN_CONG: weight of the Gassmann fluid-substituted copies of the training sands in the elastic KDE
+# (0 off). The copies of the conglomerate stay conglomerate (the wells have almost only oil-bearing conglomerate)
+GASSMANN_CONG = float(_os.environ.get("FACIESGAN_GASSMANN_CONG", "0"))
+PREVIEW_DIR = _os.environ.get("FACIESGAN_PREVIEW_DIR", "preview_lf")
 
 
 def zone_prior_factors(zone, y, wgt, okf, classes):
@@ -110,7 +120,7 @@ def combine_contact(ph, contacts, FXte, test_well=None):
     return np.where(ks >= OA_MIN_W, 1 / (1 + np.exp(-0.5 * (lg(pc_) + lg(ph)))), ph)
 
 
-def main(test=False, dump_section=None):
+def main(test=False, dump_section=None, preview=None):
     ax = np.load(C.WORK / "axes.npy", allow_pickle=True).item()
     ils, xls, ts = ax["il"], ax["xl"], ax["t"]
     nil, nxl, nt = len(ils), len(xls), len(ts)
@@ -176,6 +186,24 @@ def main(test=False, dump_section=None):
     g0, g1 = np.linspace(lo[0], hi[0], KDE_GRID), np.linspace(lo[1], hi[1], KDE_GRID)
     G0, G1 = np.meshgrid(g0, g1, indexing="ij")
     pts = np.stack([G0.ravel(), G1.ravel()])
+    if GASSMANN_CONG > 0:
+        from faciesgan_export.s12_experiments import gassmann_aug
+        gi, gc, gd = gassmann_aug(S.assign(KT=S.K + S.TIEK), F, y, keep_cong=True)
+        Fa = F[gi] + gd
+        Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)], 1)
+        gk = okz[gi] & np.isfinite(Za).all(1)
+        gi, gc, Za = gi[gk], gc[gk], Za[gk]
+        print(f"gassmann copies (weight {GASSMANN_CONG}): conglomerate {(gc == 2).sum()}, brine {(gc == 8).sum()}, "
+              f"oil {(gc == 9).sum()}", flush=True)
+
+    def kde_pts(m, lab, labs, c, zz):          # training points of class c (+ the Gassmann copies)
+        p_, w_ = Zf[m], wgt[m]
+        if GASSMANN_CONG > 0:
+            ga = labs == c
+            if (okz & (zone == zz) & (lab == c)).sum() >= 10:
+                ga &= zone[gi] == zz
+            p_, w_ = np.vstack([p_, Za[ga]]), np.concatenate([w_, GASSMANN_CONG * wgt[gi][ga]])
+        return p_, w_
     LT = np.ones((NZONE, nc, KDE_GRID, KDE_GRID))
     for zz in range(NZONE):
         for c in classes:
@@ -183,7 +211,30 @@ def main(test=False, dump_section=None):
             if m.sum() < 10:
                 m = okz & (y == c)
             if m.sum() >= 10:
-                LT[zz, ci[c]] = gaussian_kde(Zf[m].T, weights=wgt[m])(pts).reshape(KDE_GRID, KDE_GRID) + 1e-12
+                p_, w_ = kde_pts(m, y, gc if GASSMANN_CONG > 0 else None, c, zz)
+                LT[zz, ci[c]] = gaussian_kde(p_.T, weights=w_)(pts).reshape(KDE_GRID, KDE_GRID) + 1e-12
+    lit = None
+    if LITHO_SPLIT:
+        yl = np.where(np.isin(y, HC), 8.0, y)
+        Xn = build_X(seis, zone, r, np.zeros_like(tbs), np.zeros_like(T))
+        clf_n = gbc().fit(Xn[okf], yl[okf].astype(int), sample_weight=wgt[okf])
+        CTXn = np.hstack([np.eye(NZONE)[zone], r[:, None]]).astype(np.float32)
+        hgb_n = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=40,
+                                               l2_regularization=1.0, random_state=0).fit(CTXn[okf], yl[okf].astype(int),
+                                                                                         sample_weight=wgt[okf])
+        LTn = np.full((NZONE, nc, KDE_GRID, KDE_GRID), 1e-12)
+        for zz in range(NZONE):
+            for c in classes:
+                if c in HC:
+                    continue
+                m = okz & (zone == zz) & (yl == c)
+                if m.sum() < 10:
+                    m = okz & (yl == c)
+                if m.sum() >= 10:
+                    p_, w_ = kde_pts(m, yl, np.where(np.isin(gc, HC), 8, gc) if GASSMANN_CONG > 0 else None, c, zz)
+                    LTn[zz, ci[c]] = gaussian_kde(p_.T, weights=w_)(pts).reshape(KDE_GRID, KDE_GRID) + 1e-12
+        lit = dict(clf=clf_n, hgb=hgb_n, LT=LTn, gcols=[ci[c] for c in clf_n.classes_], hcols=[ci[c] for c in hgb_n.classes_])
+        print(f"litho split ON ({LITHO_MODE}): lithology classes {list(clf_n.classes_)} without depth / trends", flush=True)
     # fluid model p(HC | X, Y, TVDSS, zone) on the sand cells: re-weights only the brine/HC split
     FX = np.stack([S.X.values / 1000.0, S.Y.values / 1000.0, S.TVDSS.values / 50.0, zone], 1)
     sw_w = S.SW.values
@@ -206,7 +257,15 @@ def main(test=False, dump_section=None):
                  classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, fmod=fmod, q_hc=q_hc,
                  contacts=contacts, zprior=zone_prior_factors(zone, y, wgt, okf, classes),
                  fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
-                 dump=dump_section is not None)
+                 dump=dump_section is not None, lit=lit, preview=preview)
+    if preview is not None:      # selected sections only, written to WORK/preview_lf (cubes untouched)
+        a, b, st_ = preview
+        (C.WORK / PREVIEW_DIR).mkdir(exist_ok=True)
+        from faciesgan_export import parallel
+        state["sections"] = list(range(a, min(b, nil), st_))
+        parallel.run("faciesgan_export.s11_facies_ensemble", state, apply_sections, nil, sections=state["sections"])
+        print("preview done", flush=True)
+        return
     if state["test"]:            # one section, cubes not written (--dump-section: members saved for s15)
         apply_sections(state, [nil // 2 if dump_section is None else dump_section])
         return
@@ -238,8 +297,9 @@ def apply_sections(st, sections):
     cubes = {s: np.load(C.WORK / f"seis_{s}.npy", mmap_mode="r") for s in STACKS}
     inv = {p: np.load(C.WORK / f"time_INV_{p}.npy", mmap_mode="r") for p in ("AI", "VPVS", "RHO")}
     dep = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
-    o7 = np.load(C.WORK / "time_FAC7.npy", mmap_mode="r" if test else "r+")
-    if not test:
+    prev = st.get("preview") is not None
+    o7 = np.load(C.WORK / "time_FAC7.npy", mmap_mode="r" if (test or prev) else "r+")
+    if not test and not prev:
         o4 = np.load(C.WORK / "time_FAC4.npy", mmap_mode="r+")
         op = np.load(C.WORK / "time_FACP.npy", mmap_mode="r+")
     props = {p: np.load(C.WORK / f"time_{p}.npy", mmap_mode="r") for p in ("VSH", "PHI", "SW")}
@@ -254,7 +314,8 @@ def apply_sections(st, sections):
         x = np.repeat(xg, nt)
         yy = np.full(x.shape, R.ilxl_to_xy(ils[i], 0)[1])
         Tm = np.stack([trends[p](zf, rf, tb, x, yy) for p in PROPS], 1)
-        Xs = build_X(seismic_features(cubes, scale, i, jj, kk), zf, rf, tb, Tm)
+        sf = seismic_features(cubes, scale, i, jj, kk)
+        Xs = build_X(sf, zf, rf, tb, Tm)
         pg = clf.predict_proba(Xs)
         pc = hgb.predict_proba(np.hstack([np.eye(NZONE)[zf], rf[:, None], tb[:, None] / 1000.0, Tm]).astype(np.float32))
         # inverted properties of the section: (nxl, nt) logs, 3-sample mean
@@ -289,6 +350,32 @@ def apply_sections(st, sections):
         e[:, hcm] *= ((pf / q_hc) ** FLUID_GAMMA)[:, None]
         e[:, brm] *= (((1 - pf) / (1 - q_hc)) ** FLUID_GAMMA)[:, None]
         e[:, flm] *= tot / e[:, flm].sum(1, keepdims=True).clip(1e-12)
+        lit = st.get("lit")
+        if lit:                                            # lithology without depth; fluid split from the posterior
+            z0 = np.zeros_like(tb)
+            pgn = np.zeros((len(zf), nc))
+            pgn[:, lit["gcols"]] = lit["clf"].predict_proba(build_X(sf, zf, rf, z0, np.zeros_like(Tm)))
+            pcn = np.zeros((len(zf), nc))
+            pcn[:, lit["hcols"]] = lit["hgb"].predict_proba(np.hstack([np.eye(NZONE)[zf], rf[:, None]]).astype(np.float32))
+            Ln = lit["LT"][zf[:, None], np.arange(nc)[None], i0[:, None], i1[:, None]]
+            Ln[~valid] = 1.0
+            pbn = (Ln ** ALPHA) * pcn
+            pbn[:, hcm] = 0.0
+            pbn /= pbn.sum(1, keepdims=True).clip(1e-12)
+            eL = (pgn + pbn + pcn) / 3.0
+            sh = e[:, flm] / e[:, flm].sum(1, keepdims=True).clip(1e-12)
+            if LITHO_MODE == "sand":                       # only the conglomerate share of the sand changes
+                sdm = np.isin(classes, SAND)
+                tot_s = e[:, sdm].sum(1)
+                k2, k8 = int(np.nonzero(classes == 2)[0][0]), int(np.nonzero(brm)[0][0])
+                cs = eL[:, k2] / (eL[:, k2] + eL[:, k8]).clip(1e-12)
+                e = e.copy()
+                e[:, k2] = tot_s * cs
+                e[:, flm] = (tot_s * (1 - cs))[:, None] * sh
+            else:
+                eL[:, flm] = eL[:, brm] * sh
+                e = eL
+            e = e / e.sum(1, keepdims=True).clip(1e-12)
         for zz, fz in st.get("zprior", {}).items():         # fixed zone proportions (Ji-Fi), before the Markov chain
             mz = zf == zz
             if mz.any():
@@ -342,13 +429,19 @@ def apply_sections(st, sections):
                   f"cells; FAC4 {dict(zip(*np.unique(f4[res], return_counts=True)))}; s03 FAC4 "
                   f"{dict(zip(*np.unique(C.facies7_to_4(np.asarray(o7[oi]).ravel(), sw)[res], return_counts=True)))}")
             return
+        if prev:
+            pq = np.rint(post * 255).astype(np.uint8).reshape(nxl, nt, nc)
+            np.savez_compressed(C.WORK / PREVIEW_DIR / f"s{i:04d}.npz", fac7=f7.reshape(nxl, nt), post=pq, classes=classes)
+            print(f"preview section {i}", flush=True)
+            continue
         o7[i] = f7.reshape(nxl, nt)
         o4[i] = f4.reshape(nxl, nt)
         op[i] = np.rint(post * 255).astype(np.uint8).reshape(nxl, nt, nc)
         if i % 20 == 0:
             print(f"section {i}/{nil}", flush=True)
-    for arr in (o7, o4, op):
-        arr.flush()
+    if not prev:
+        for arr in (o7, o4, op):
+            arr.flush()
 
 
 if __name__ == "__main__":
@@ -358,4 +451,5 @@ if __name__ == "__main__":
         parallel.worker_main("faciesgan_export.s11_facies_ensemble", apply_sections)
     else:
         ds = int(sys.argv[sys.argv.index("--dump-section") + 1]) if "--dump-section" in sys.argv else None
-        main(test="--test" in sys.argv, dump_section=ds)
+        pv = tuple(int(v) for v in sys.argv[sys.argv.index("--preview") + 1].split(":")) if "--preview" in sys.argv else None
+        main(test="--test" in sys.argv, dump_section=ds, preview=pv)

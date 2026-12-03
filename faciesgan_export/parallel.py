@@ -21,11 +21,11 @@ def n_workers():
     return max(1, int(os.environ.get("FACIESGAN_WORKERS", "4")))
 
 
-def run(module, state, apply, nil):
+def run(module, state, apply, nil, sections=None):
     """apply(state, sections) does the work; runs serially if one worker."""
     nw = n_workers()
     if nw == 1:
-        apply(state, range(nil))
+        apply(state, sections if sections is not None else range(nil))
         return
     path = C.WORK / f"{module.rsplit('.', 1)[-1]}_state.pkl"
     try:
@@ -41,7 +41,7 @@ def run(module, state, apply, nil):
             raise RuntimeError(f"worker exit codes {codes}")
     except Exception as e:  # noqa: BLE001 - never lose the run: redo serially in the parent
         print(f"parallel run failed ({e}); running the sections serially", flush=True)
-        apply(state, range(nil))
+        apply(state, sections if sections is not None else range(nil))
     path.unlink(missing_ok=True)
 
 
@@ -50,4 +50,5 @@ def worker_main(module, apply):
     i = sys.argv.index("--worker")
     k, nw = int(sys.argv[i + 1]), int(sys.argv[i + 2])
     state = joblib.load(C.WORK / f"{module.rsplit('.', 1)[-1]}_state.pkl")
-    apply(state, range(k, state["nil"], nw))
+    secs = state.get("sections")
+    apply(state, secs[k::nw] if secs is not None else range(k, state["nil"], nw))
