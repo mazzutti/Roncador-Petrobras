@@ -698,7 +698,7 @@ input[type=range] { width:100%; margin:4px 0 0; cursor:pointer; }
     <div class="row"><div class="lab"><span>Mostrar</span></div>
       <select id="ntgmode"><option value="ntg" selected>NTG (fração 0–1)</option><option value="net">espessura líquida (NTG × espessura total)</option></select></div>
     <div class="row"><div class="lab"><span>Mapa de cores</span></div>
-      <select id="ntgcs"><option value="Rainbow" selected>Rainbow</option><option value="Jet">Jet</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
+      <select id="ntgcs"><option value="Jet" selected>Jet</option><option value="Rainbow">Rainbow</option><option value="Portland">Portland</option><option value="Viridis">Viridis</option><option value="Cividis">Cividis</option><option value="Hot">Hot</option><option value="YlOrRd">YlOrRd</option><option value="Blues">Blues</option><option value="Greys">Greys</option><option value="RdBu">RdBu</option><option value="Earth">Earth</option><option value="Electric">Electric</option><option value="Picnic">Picnic</option></select>
       <label><input type="checkbox" id="ntgrev"> Inverter cores</label></div>
     <label><input type="checkbox" id="ntgsmooth" checked> Interpolar (mapa suavizado)</label>
     <label><input type="checkbox" id="ntg3d" checked> Mostrar no 3D sobre o horizonte do topo</label>
@@ -861,6 +861,23 @@ function gotoPlane(a, v) {     // nearest plane to the typed number
   let bi = 0, bd = Infinity;
   arr.forEach((x, i) => { const d = Math.abs(x - v); if (d < bd) { bd = d; bi = i; } });
   setPlane(a, bi);
+}
+async function probToPlanes() {   // probability of the chosen facies on the 3D planes, made visible
+  const k = $('pbcls').value, p = pfind(k);
+  if (!p) { $('pbstatus').textContent = 'Sem probabilidades de fácies neste domínio.'; return; }
+  $('prop').value = k;
+  await setProp(k);
+  savePrefs();
+  [0, 1, 2].forEach(a => { if (!$('on' + a).checked) { $('on' + a).checked = true; Plotly.restyle(gd, { visible: true }, [a]); } });
+  // horizontal slice: the level with most modelled cells (the probability exists only inside the interval)
+  const [ni, nj, nk] = p.n, cnt = new Int32Array(nk);
+  for (let c = 0; c < ni * nj; c++) { const o = c * nk; for (let q = 0; q < nk; q++) if (data[o + q] !== 255) cnt[q]++; }
+  let bk = 0; cnt.forEach((v, q) => { if (v > cnt[bk]) bk = q; });
+  const moved = cnt[pidx(0, 0, pos[2])[2]] < 0.5 * cnt[bk];
+  if (moved) setPlane(2, Math.min(GK - 1, bk * p.d[2]));
+  drawHzLines();
+  const det = $('prop').closest('details'); if (det) det.open = true;
+  $('pbstatus').textContent = `Planos 3D: ${p.label}` + (moved ? ` · corte horizontal movido para ${ZL} ${GZ[pos[2]].toFixed(0)} ${ZU} (dentro do intervalo modelado)` : '');
 }
 function setView(v) {          // camera presets
   const c = v === 'persp' ? JSON.parse(JSON.stringify(CAM0))
@@ -1519,7 +1536,7 @@ async function drawFence() {
   Plotly.Plots.resize(gd);
 }
 // ---------------------------------------------------------------- net-to-gross map between two horizons
-const ntgCS = () => $('ntgcs').value || 'Rainbow';      // NTG colour map (default Rainbow: blue = low, red = high)
+const ntgCS = () => $('ntgcs').value || 'Jet';      // NTG colour map (default Jet: blue = low, red = high)
 const ntgRev = () => $('ntgrev').checked;
 let ntgOpen = false, ntgTrace = null;
 function hzGridXY() {         // x / y grids of the horizon surfaces (shared with the horizons)
@@ -1900,7 +1917,7 @@ async function setDomain(name) {
     META.horizons.forEach(h => s.insertAdjacentHTML('beforeend', `<option value="${h.name}">${h.name}</option>`));
     s.value = META.interval[q];
   });
-  $('ntgcs').value = 'Rainbow'; $('ntgrev').checked = false;      // defaults (browsers may restore old form values)
+  $('ntgcs').value = 'Jet'; $('ntgrev').checked = false;      // defaults (browsers may restore old form values)
   $('ntgmode').value = 'ntg';
   ['ntgtop', 'ntgbase', 'ntgsand', 'ntgmode', 'ntgcs', 'ntgrev', 'ntgsmooth', 'ntg3d', 'ntgwells'].forEach(id => { $(id).onchange = () => { if (ntgOpen) drawNTG(); }; });
   $('ntgshow').onclick = drawNTG;
@@ -1928,7 +1945,7 @@ async function setDomain(name) {
     };
     ['pbtop', 'pbbase'].forEach(id => $(id).addEventListener('change', () => { zs.value = ''; }));
     $('pbshow').onclick = drawProb;
-    $('pbplanes').onclick = () => { const k = $('pbcls').value; if (pfind(k)) { $('prop').value = k; setProp(k); } };
+    $('pbplanes').onclick = probToPlanes;
   }
   $('hzcolor').onchange = e => { hzColor = e.target.value; refreshHz(); };
   $('smooth').onchange = e => { smooth = +e.target.value; [0, 1, 2].forEach(drawPlane); };
@@ -1967,7 +1984,7 @@ async function setDomain(name) {
     line: { color: '#1f3fbf', width: 6 }, marker: { size: 4, color: '#1f3fbf' } });
   ntgTrace = gd.data.length + lt.length;                 // NTG map draped on the top horizon
   lt.push({ type: 'surface', x: [[META.x[0]]], y: [[META.y[0]]], z: [[-GZ[0]]], visible: false, showlegend: false,
-    colorscale: 'Rainbow', cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG', side: 'right' }, len: 0.45, y: 0.24, thickness: 12 },
+    colorscale: 'Jet', cmin: 0, cmax: 1, showscale: true, colorbar: { title: { text: 'NTG', side: 'right' }, len: 0.45, y: 0.24, thickness: 12 },
     hovertemplate: 'NTG %{customdata:.2f}<extra></extra>' });
   if (lt.length) await Plotly.addTraces(gd, lt);
   META.horizons.forEach(h => Plotly.restyle(gd, { colorscale: [[[0, h.color], [1, h.color]]] }, [h.trace]));
