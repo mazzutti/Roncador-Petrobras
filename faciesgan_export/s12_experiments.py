@@ -427,6 +427,34 @@ def signal_weight(r, ab):
     return np.clip((r - ab[0]) / (ab[1] - ab[0]), 0.0, 1.0)
 
 
+# Ji-Fi SW conglomerate band (apresentacao_roncador_oficial.pdf p. 42), UTM m
+SW_BAND = np.array([(412800, 7565150), (412800, 7566500), (414800, 7567250), (416800, 7567900), (418600, 7568300),
+                    (419400, 7567600), (418300, 7566900), (416300, 7566100), (414600, 7565150)], float)
+
+
+def band_weight(x, y, taper=500.0):
+    """1 inside the SW band, linear to 0 at `taper` m outside it"""
+    import shapely
+    poly = shapely.Polygon(SW_BAND)
+    d = shapely.distance(poly, shapely.points(np.asarray(x, float), np.asarray(y, float)))
+    return np.clip(1.0 - np.nan_to_num(d, nan=1e9) / taper, 0.0, 1.0)
+
+
+def band_prior(pz, classes, zb, target):
+    """zone proportions with the conglomerate of zone zb raised to `target` (others rescaled) - imposed SW prior"""
+    q = pz.copy()
+    ci = list(classes).index(2)
+    rest = q[zb].sum() - q[zb, ci]
+    q[zb] *= (1.0 - target) / max(rest, 1e-9)
+    q[zb, ci] = target
+    return q
+
+
+def band_mix(pz, pzb, zone, bw):
+    """per-cell prior: pzb blended in with band weight bw (only zones where pzb differs, i.e. the basal zone)"""
+    return (1.0 - bw[:, None]) * pz[zone] + bw[:, None] * pzb[zone]
+
+
 def well_signal(SE, wn, kt, win):
     """smoothed local RMS of the well cells (moving mean along each well's time samples)"""
     r0, out = local_rms(SE), np.full(len(SE), np.nan)
@@ -443,7 +471,7 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None,
         cong_betas=(), cong_th=None, cong_zone=None, trend_dvar=None, zone_prior=None, zp_betas=(),
         litho_split=False, keep_cong=False, elastic_detrend=False, kde_rho=False, gbc_inv=False, signal_w=None,
-        signal_win=10):
+        signal_win=10, sw_cong=None, sw_taper=500.0):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
@@ -521,6 +549,10 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     reals = {v: np.full((len(S), n_real), np.nan) for v in variants} if n_real else None
     rng = np.random.default_rng(0)
     wsig_all = signal_weight(well_signal(SE, wn, kt, signal_win), signal_w) if signal_w else None
+    bw_all = band_weight(S.X.values, S.Y.values, sw_taper) if sw_cong is not None else None
+    if bw_all is not None:
+        print("  SW band weight > 0 at wells: " + ", ".join(f"{w_} {bw_all[wn == w_].max():.2f}" for w_ in np.unique(wn)
+                                                           if bw_all[wn == w_].max() > 0), flush=True)
     if wsig_all is not None:
         m_ = ok & jifi
         print(f"  signal weight at the labelled well cells: mean {np.nanmean(wsig_all[m_]):.2f}, "
@@ -594,8 +626,12 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                 pz[zz] = [wgt[mz & (y == c)].sum() + 1e-3 for c in classes]
                 pz[zz] /= pz[zz].sum()
             wo = np.nan_to_num(wsig_all[order], nan=1.0)[:, None]
-            pg = wo * pg + (1 - wo) * pz[zone[order]]
-            pc = wo * pc + (1 - wo) * pz[zone[order]]
+            pzo = pz[zone[order]]
+            if sw_cong is not None:                # imposed conglomerate prior in the Ji-Fi SW band (basal zone)
+                zb_ = list(C.FRAMEWORK).index("RO330sA_b") + 1
+                pzo = band_mix(pz, band_prior(pz, classes, zb_, sw_cong), zone[order], bw_all[order])
+            pg = wo * pg + (1 - wo) * pzo
+            pc = wo * pc + (1 - wo) * pzo
             pb = (L ** (0.5 * wo)) * pc
         else:
             pb = (L ** 0.5) * pc

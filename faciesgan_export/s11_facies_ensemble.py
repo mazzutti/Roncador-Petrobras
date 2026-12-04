@@ -82,6 +82,11 @@ FACIES_TREND_MODE = _os.environ.get("FACIESGAN_FACIES_TREND", "")
 # mixed with the zone's well proportions, KDE tempered to L ** (ALPHA * w); w is saved in the previews
 SIGNAL_W = tuple(float(v) for v in _os.environ["FACIESGAN_SIGNAL_W"].split(",")) if _os.environ.get("FACIESGAN_SIGNAL_W") else None
 SIGNAL_WIN = int(_os.environ.get("FACIESGAN_SIGNAL_WIN", "10"))
+# FACIESGAN_SW_CONG=<fraction> (test, needs SIGNAL_W): imposed prior - the basal-zone conglomerate proportion is raised
+# to <fraction> inside the Ji-Fi SW band (p. 42; linear taper over FACIESGAN_SW_TAPER m outside it); it enters only
+# through the weak-seismic fallback (1 - w), so cells with good signal (the wells) keep their seismic answer
+SW_CONG = float(_os.environ["FACIESGAN_SW_CONG"]) if _os.environ.get("FACIESGAN_SW_CONG") else None
+SW_TAPER = float(_os.environ.get("FACIESGAN_SW_TAPER", "500"))
 FACIES_TREND = FACIES_TREND_MODE in ("tvd", "twt")
 
 
@@ -325,6 +330,11 @@ def main(test=False, dump_section=None, preview=None):
         mz = mz if wgt[mz].sum() > 0 else okf
         pz[zz] = [wgt[mz & (y == c)].sum() + 1e-3 for c in classes]
         pz[zz] /= pz[zz].sum()
+    pzb = None
+    if SW_CONG is not None:
+        from faciesgan_export.s12_experiments import band_prior
+        pzb = band_prior(pz, classes, list(C.FRAMEWORK).index("RO330sA_b") + 1, SW_CONG)
+        print(f"SW band conglomerate prior {SW_CONG} (taper {SW_TAPER:.0f} m)", flush=True)
     if SIGNAL_W:
         print(f"signal weight ON: ramp of the local seismic RMS {SIGNAL_W}, smoothing +-{SIGNAL_WIN} samples", flush=True)
     print(f"fluid model: {ms.sum()} sand cells, HC share {q_hc:.2f}, gamma {FLUID_GAMMA}; O/A contacts: "
@@ -335,7 +345,7 @@ def main(test=False, dump_section=None, preview=None):
     state = dict(nil=nil, ils=ils, xls=xls, ts=ts, hs=hs, scale=scale, trends=trends, clf=clf, hgb=hgb,
                  classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, detr=detr, ftr=ftr, fmod=fmod, q_hc=q_hc, fluid_train=fluid_train,
                  contacts=contacts, zprior=zone_prior_factors(zone, y, wgt, okf, classes),
-                 pz=pz, fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
+                 pz=pz, pzb=pzb, fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
                  dump=dump_section is not None, lit=lit, preview=preview)
     if preview is not None:      # selected sections only, written to WORK/preview_lf (cubes untouched)
         a, b, st_ = preview
@@ -445,6 +455,12 @@ def apply_sections(st, sections):
             from faciesgan_export.s12_experiments import local_rms, signal_weight, smooth_time
             wsig = signal_weight(smooth_time(local_rms(sf).reshape(nxl, nt), SIGNAL_WIN).ravel(), SIGNAL_W)[:, None]
             pzc = st["pz"][zf]
+            if st.get("pzb") is not None:
+                from faciesgan_export.s12_experiments import band_mix, band_weight
+                xs0, ys0 = R.ilxl_to_xy(np.full(nxl, ils[i]), xls)
+                bw = np.repeat(band_weight(xs0, ys0, SW_TAPER), nt)
+                if bw.any():
+                    pzc = band_mix(st["pz"], st["pzb"], zf, bw)
             pg = wsig * pg + (1 - wsig) * pzc
             pc = wsig * pc + (1 - wsig) * pzc
         pb = (L ** (ALPHA if wsig is None else ALPHA * wsig)) * pc
