@@ -407,10 +407,43 @@ def detrend(Z, d, sl, d0):
     return Z - dd[:, None] * sl[None]
 
 
+def local_rms(sf):
+    """local seismic RMS of the cells: amplitudes of the near / mid / far lag windows (+-16 ms, cube-std units)"""
+    na = len(STACKS) * len(M.LAGS)
+    return np.sqrt(np.mean(np.asarray(sf[:, :na], float) ** 2, 1))
+
+
+def smooth_time(r, win):
+    """moving mean along the last axis (2 * win + 1 samples, NaN-aware, shortened at the ends)"""
+    v = np.where(np.isfinite(r), r, 0.0)
+    n = np.isfinite(r).astype(float)
+    k = np.ones(2 * win + 1)
+    f = lambda a: np.apply_along_axis(lambda x: np.convolve(x, k, "same"), -1, a)
+    return f(v) / np.maximum(f(n), 1e-9)
+
+
+def signal_weight(r, ab):
+    """signal reliability w in [0, 1]: linear ramp of the smoothed local RMS between ab = (a, b)"""
+    return np.clip((r - ab[0]) / (ab[1] - ab[0]), 0.0, 1.0)
+
+
+def well_signal(SE, wn, kt, win):
+    """smoothed local RMS of the well cells (moving mean along each well's time samples)"""
+    r0, out = local_rms(SE), np.full(len(SE), np.nan)
+    for w in np.unique(wn):
+        ix = np.nonzero(wn == w)[0]
+        k = kt[ix] - kt[ix].min()
+        a = np.full(k.max() + 1, np.nan)
+        a[k] = r0[ix]
+        out[ix] = smooth_time(a, win)[k]
+    return out
+
+
 def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra_scores=False, y_train=None,
         return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None,
         cong_betas=(), cong_th=None, cong_zone=None, trend_dvar=None, zone_prior=None, zp_betas=(),
-        litho_split=False, keep_cong=False, elastic_detrend=False, kde_rho=False, gbc_inv=False):
+        litho_split=False, keep_cong=False, elastic_detrend=False, kde_rho=False, gbc_inv=False, signal_w=None,
+        signal_win=10):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
@@ -422,6 +455,10 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     and litho split): ONE slope shared by all classes (pooled within-class regression on the training wells of the
     fold, intercepts per class), referred to the training median TVDSS; cells without TVDSS are left unchanged.
     kde_rho: the KDE likelihoods are 3-D (log AI, log EI30, log RHO of the inversion) instead of (AI, EI30).
+    signal_w (a, b): Ji-Fi-like fallback to the prior where the seismic is weak. w = ramp of the local seismic RMS
+    (smoothed over +-signal_win samples) between a and b; the GBC and context members are mixed with the zone's
+    well proportions, w * p + (1 - w) * p_zone, and the KDE likelihood is tempered to L ** (0.5 * w), so w = 0 gives
+    the zone proportions (before the Markov chain, fluid and zone prior).
     gbc_inv: the inverted log AI / VpVs / RHO are added to the features of the seismic GBC members (pg and the
     depth-free lithology pgn)."""
     zone, r, tbs = S.ZONE.values, S.R.values.astype(np.float32), S.TBS.values.astype(np.float32)
@@ -483,6 +520,11 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     posts = {v: np.full((len(S), nc), np.nan) for v in variants} if return_post else None
     reals = {v: np.full((len(S), n_real), np.nan) for v in variants} if n_real else None
     rng = np.random.default_rng(0)
+    wsig_all = signal_weight(well_signal(SE, wn, kt, signal_win), signal_w) if signal_w else None
+    if wsig_all is not None:
+        m_ = ok & jifi
+        print(f"  signal weight at the labelled well cells: mean {np.nanmean(wsig_all[m_]):.2f}, "
+              f"share < 0.5 {np.mean(wsig_all[m_] < 0.5):.2f}", flush=True)
     for w in np.unique(wn[ok & jifi]):
         te = ok & jifi & (wn == w)
         if te.sum() < 20:
@@ -544,7 +586,19 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                     ww = np.concatenate([ww, gassmann_w * wgt[gi][ga]])
                 if len(pts) >= 10:
                     L[ez, ci[c]] = gaussian_kde(pts.T, weights=ww)(Zf[order][ez].T) + 1e-12
-        pb = (L ** 0.5) * pc
+        if wsig_all is not None:                  # weak seismic -> zone proportions (Ji-Fi-like prior fallback)
+            pz = np.zeros((NZONE, nc))
+            for zz in range(NZONE):
+                mz = tr & (zone == zz)
+                mz = mz if wgt[mz].sum() > 0 else tr
+                pz[zz] = [wgt[mz & (y == c)].sum() + 1e-3 for c in classes]
+                pz[zz] /= pz[zz].sum()
+            wo = np.nan_to_num(wsig_all[order], nan=1.0)[:, None]
+            pg = wo * pg + (1 - wo) * pz[zone[order]]
+            pc = wo * pc + (1 - wo) * pz[zone[order]]
+            pb = (L ** (0.5 * wo)) * pc
+        else:
+            pb = (L ** 0.5) * pc
         pb /= pb.sum(1, keepdims=True)
         pbar = np.array([wgt[tr & (y == c)].sum() for c in classes]) + 1.0
         pbar /= pbar.sum()

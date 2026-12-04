@@ -66,11 +66,29 @@ FLUID_SMOOTH = _os.environ.get("FACIESGAN_FLUID_SMOOTH", "")
 # compaction_slope) removed from the wells and the cube before the KDE members
 ELASTIC_DETREND = _os.environ.get("FACIESGAN_ELASTIC_DETREND", "0") == "1"
 # FACIESGAN_KDE_RHO=1: 3-D KDE likelihood (log AI, log EI30, log RHO of the inversion) on a KDE_GRID3^3 table
-# FACIESGAN_GBC_INV=1: inverted log AI / VpVs / RHO added to the features of the seismic GBC members (s12 gbc_inv)
+# FACIESGAN_GBC_INV (default 1 since 03/12/2026, LOWO FAC4 0.769 -> 0.774, scripts/lowo_inv_density.py): inverted
+# log AI / VpVs / RHO added to the features of the seismic GBC members (s12 gbc_inv); 0 = previous production
 KDE_RHO = _os.environ.get("FACIESGAN_KDE_RHO", "0") == "1"
-GBC_INV = _os.environ.get("FACIESGAN_GBC_INV", "0") == "1"
+GBC_INV = _os.environ.get("FACIESGAN_GBC_INV", "1") == "1"
 KDE_GRID3 = 48
 KDE_ND, KDE_NG = (3, KDE_GRID3) if KDE_RHO else (2, KDE_GRID)
+# FACIESGAN_FACIES_TREND=tvd (test, off by default): one linear trend of (log AI, log EI30) vs TVDSS PER FACIES
+# (Ji-Fi style, CENPES 2018 p. 31; s12 facies_trend="tvd") removed before that facies' KDE, so each class is
+# evaluated at the depth-corrected point of its own trend (scripts/lowo_facies_trend.py); =twt: the same vs the
+# two-way time of the cell (the Ji-Fi trends are in TWT)
+FACIES_TREND_MODE = _os.environ.get("FACIESGAN_FACIES_TREND", "")
+# FACIESGAN_SIGNAL_W="a,b" (test, off by default): Ji-Fi-like fallback to the prior where the seismic is weak (s12
+# signal_w): w = ramp of the local seismic RMS smoothed over +-FACIESGAN_SIGNAL_WIN samples; GBC and context members
+# mixed with the zone's well proportions, KDE tempered to L ** (ALPHA * w); w is saved in the previews
+SIGNAL_W = tuple(float(v) for v in _os.environ["FACIESGAN_SIGNAL_W"].split(",")) if _os.environ.get("FACIESGAN_SIGNAL_W") else None
+SIGNAL_WIN = int(_os.environ.get("FACIESGAN_SIGNAL_WIN", "10"))
+FACIES_TREND = FACIES_TREND_MODE in ("tvd", "twt")
+
+
+def _kde_index(Z, lo, hi):
+    """table indices (one array per dimension) of the points Z (n, KDE_ND), clipped to the table"""
+    return tuple(np.nan_to_num(np.clip(np.rint((Z[:, d] - lo[d]) / (hi[d] - lo[d]) * (KDE_NG - 1)), 0, KDE_NG - 1))
+                 .astype(int) for d in range(KDE_ND))
 
 
 def zone_prior_factors(zone, y, wgt, okf, classes):
@@ -203,8 +221,30 @@ def main(test=False, dump_section=None, preview=None):
             if k[t] - k[t - 1] == 1:
                 P[ci[f[t - 1]], ci[f[t]]] += 1
     P /= P.sum(1, keepdims=True)
+    # per-facies depth trends (FACIES_TREND): slope (nc, KDE_ND) vs TVDSS, reference = weighted median TVDSS
+    ftr = None
+    dtv = S.TVDSS.values.astype(float)
+    if FACIES_TREND_MODE == "twt":          # TWT of the well cells on the cube time axis (same samples as the features)
+        dtv = np.asarray(ts, float)[np.clip((S.K + S.TIEK).values.astype(int), 0, nt - 1)]
+    if FACIES_TREND:
+        assert detr is None and GASSMANN_CONG == 0, "FACIES_TREND excludes ELASTIC_DETREND / GASSMANN_CONG"
+        from faciesgan_export.s12_experiments import detrend, fit_trend
+        mk = okz & np.isfinite(dtv)
+        o_ = np.argsort(dtv[mk])
+        cw_ = np.cumsum(wgt[mk][o_])
+        fd0 = float(dtv[mk][o_][np.searchsorted(cw_, cw_[-1] / 2)])
+        fsl = np.zeros((nc, KDE_ND))
+        for c in classes:
+            mc = mk & (y == c)
+            if mc.sum() >= 20:
+                fsl[ci[c]] = fit_trend(Zf[mc], dtv[mc], wgt[mc])[1]
+        ftr = (fsl, fd0)
+        u_ = "ms" if FACIES_TREND_MODE == "twt" else "m"
+        print(f"facies trends ON (vs {FACIES_TREND_MODE.upper()}, reference {fd0:.0f} {u_}), slope per 100 {u_} (log AI, log EI30): "
+              + ", ".join(f"{int(c)} {np.round(fsl[ci[c]] * 100, 3).tolist()}" for c in classes), flush=True)
     # tabulated KDE likelihood p(AI, EI30 | class, zone) on a regular grid
-    lo, hi = np.percentile(Zf[okz], 0.5, 0) - 0.05, np.percentile(Zf[okz], 99.5, 0) + 0.05
+    Zr = Zf[okz] if ftr is None else np.vstack([detrend(Zf[okz], dtv[okz], s_, ftr[1]) for s_ in ftr[0]])
+    lo, hi = np.percentile(Zr, 0.5, 0) - 0.05, np.percentile(Zr, 99.5, 0) + 0.05
     GG = np.meshgrid(*[np.linspace(lo[d], hi[d], KDE_NG) for d in range(KDE_ND)], indexing="ij")
     pts = np.stack([g.ravel() for g in GG])
     tshape = (KDE_NG,) * KDE_ND
@@ -236,6 +276,8 @@ def main(test=False, dump_section=None, preview=None):
                 m = okz & (y == c)
             if m.sum() >= 10:
                 p_, w_ = kde_pts(m, y, gc if GASSMANN_CONG > 0 else None, c, zz)
+                if ftr is not None:                  # class c in the coordinates of its own depth trend
+                    p_ = detrend(p_, dtv[m], ftr[0][ci[c]], ftr[1])
                 LT[zz, ci[c]] = gaussian_kde(p_.T, weights=w_)(pts).reshape(tshape) + 1e-12
     lit = None
     if LITHO_SPLIT:
@@ -277,15 +319,23 @@ def main(test=False, dump_section=None, preview=None):
     flm = hcm | brm
     dep = np.load(C.WORK / "depth_of_time.npy", mmap_mode="r")
     contacts = oa_contacts(OA_WELLS) if OA_WELLS else {}
+    pz = np.zeros((NZONE, nc))                 # facies proportions of each zone at the wells (SIGNAL_W prior)
+    for zz in range(NZONE):
+        mz = okf & (zone == zz)
+        mz = mz if wgt[mz].sum() > 0 else okf
+        pz[zz] = [wgt[mz & (y == c)].sum() + 1e-3 for c in classes]
+        pz[zz] /= pz[zz].sum()
+    if SIGNAL_W:
+        print(f"signal weight ON: ramp of the local seismic RMS {SIGNAL_W}, smoothing +-{SIGNAL_WIN} samples", flush=True)
     print(f"fluid model: {ms.sum()} sand cells, HC share {q_hc:.2f}, gamma {FLUID_GAMMA}; O/A contacts: "
           + (", ".join(f"{w} {v[2]:.0f} m" for w, v in contacts.items()) or "off"), flush=True)
     fac_zones = set(np.unique(zone[okf]))
     print(f"classes {list(classes)}, VP/VS median {vpvs_med:.2f}, facies zones {sorted(fac_zones)}", flush=True)
 
     state = dict(nil=nil, ils=ils, xls=xls, ts=ts, hs=hs, scale=scale, trends=trends, clf=clf, hgb=hgb,
-                 classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, detr=detr, fmod=fmod, q_hc=q_hc, fluid_train=fluid_train,
+                 classes=classes, pbar=pbar, P=P, LT=LT, lo=lo, hi=hi, vpvs_med=vpvs_med, detr=detr, ftr=ftr, fmod=fmod, q_hc=q_hc, fluid_train=fluid_train,
                  contacts=contacts, zprior=zone_prior_factors(zone, y, wgt, okf, classes),
-                 fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
+                 pz=pz, fac_zones=fac_zones, hard={i: g for i, g in S.groupby("I")}, test=test or dump_section is not None,
                  dump=dump_section is not None, lit=lit, preview=preview)
     if preview is not None:      # selected sections only, written to WORK/preview_lf (cubes untouched)
         a, b, st_ = preview
@@ -379,11 +429,25 @@ def apply_sections(st, sections):
             from faciesgan_export.s12_experiments import detrend
             Zs = detrend(Zs, np.asarray(dep[i], float).ravel(), *st["detr"])
         valid = np.isfinite(Zs).all(1)
-        ix = tuple(np.nan_to_num(np.clip(np.rint((Zs[:, d] - lo[d]) / (hi[d] - lo[d]) * (KDE_NG - 1)), 0, KDE_NG - 1))
-                   .astype(int)[:, None] for d in range(KDE_ND))
-        L = LT[(zf[:, None], np.arange(nc)[None]) + ix]
+        ix = tuple(a[:, None] for a in _kde_index(Zs, lo, hi))
+        if st.get("ftr") is not None:                  # each class at the point corrected by its own depth trend
+            fsl, fd0 = st["ftr"]
+            dd = np.tile(np.asarray(ts, float), nxl) if FACIES_TREND_MODE == "twt" else np.asarray(dep[i], float).ravel()
+            dd = np.where(np.isfinite(dd), dd - fd0, 0.0)
+            L = np.empty((len(zf), nc))
+            for k_ in range(nc):
+                L[:, k_] = LT[(zf, np.full(len(zf), k_)) + _kde_index(Zs - dd[:, None] * fsl[k_][None], lo, hi)]
+        else:
+            L = LT[(zf[:, None], np.arange(nc)[None]) + ix]
         L[~valid] = 1.0
-        pb = (L ** ALPHA) * pc
+        wsig = None
+        if SIGNAL_W:                                   # weak seismic -> zone proportions (Ji-Fi-like prior fallback)
+            from faciesgan_export.s12_experiments import local_rms, signal_weight, smooth_time
+            wsig = signal_weight(smooth_time(local_rms(sf).reshape(nxl, nt), SIGNAL_WIN).ravel(), SIGNAL_W)[:, None]
+            pzc = st["pz"][zf]
+            pg = wsig * pg + (1 - wsig) * pzc
+            pc = wsig * pc + (1 - wsig) * pzc
+        pb = (L ** (ALPHA if wsig is None else ALPHA * wsig)) * pc
         pb /= pb.sum(1, keepdims=True)
         e = (pg + pb + pc) / 3.0
         e_mean = e.copy() if test else None
@@ -481,7 +545,8 @@ def apply_sections(st, sections):
             return
         if prev:
             pq = np.rint(post * 255).astype(np.uint8).reshape(nxl, nt, nc)
-            np.savez_compressed(C.WORK / PREVIEW_DIR / f"s{i:04d}.npz", fac7=f7.reshape(nxl, nt), post=pq, classes=classes)
+            ex = {} if wsig is None else {"wsig": np.rint(wsig.ravel() * 255).astype(np.uint8).reshape(nxl, nt)}
+            np.savez_compressed(C.WORK / PREVIEW_DIR / f"s{i:04d}.npz", fac7=f7.reshape(nxl, nt), post=pq, classes=classes, **ex)
             print(f"preview section {i}", flush=True)
             continue
         o7[i] = f7.reshape(nxl, nt)

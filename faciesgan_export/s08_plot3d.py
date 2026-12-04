@@ -33,12 +33,16 @@ from plotly.offline import get_plotlyjs
 from faciesgan_export import config as C
 from faciesgan_export import readers as R
 
-F4 = C.FACIES4_DISPLAY
+# Facies colours of the Ji-Fi / Petrel facies template (apresentacao_roncador_oficial.pdf, CENPES 2018: well tracks
+# Facies_petrofisica9 / Facies_Ji_Fi22 of RO_033 and RJS_513 p. 48 / 55, section p. 41); FAC4 uses the same colours
+# (non-reservoir = UNR grey, shaly = olive, brine = yellow, HC = oil green)
 F7_CODES = [2, 7, 8, 9, 10, 12, 13]
-F7_DISPLAY = {2: ("Areia conglomerática", "#f58231"), 7: ("Arenito argiloso", "#ffe119"),
-              8: ("Arenito com água (brine)", "#4363d8"), 9: ("Arenito com óleo", "#e6194b"),
-              10: ("Arenito com gás", "#f032e6"), 12: ("Não-reservatório inferior (LNR)", "#4d4d4d"),
-              13: ("Não-reservatório superior (UNR)", "#8c8c8c")}
+F7_DISPLAY = {2: ("Areia conglomerática", "#f83058"), 7: ("Arenito argiloso", "#606000"),
+              8: ("Arenito com água (brine)", "#f8f860"), 9: ("Arenito com óleo", "#388838"),
+              10: ("Arenito com gás", "#f80000"), 12: ("Não-reservatório inferior (LNR)", "#606040"),
+              13: ("Não-reservatório superior (UNR)", "#909078")}
+F4 = {**C.FACIES4_DISPLAY, **{k: (C.FACIES4_DISPLAY[k][0], col) for k, col in
+                              ((0, "#909078"), (1, "#606000"), (2, "#f8f860"), (3, "#388838"))}}
 WATER_COL = F4[4][1]
 # (file, label, kind, colorscale)
 PROPS = [("fac4", "FAC4 – fácies FaciesGAN", "cat4", None),
@@ -844,8 +848,13 @@ function planeNum(a) {         // value of the numeric box of plane a (Petrel or
   if (a === 1) return ilxlMode() ? petrelXL(META.gxl[pos[1]]) : META.gxl[pos[1]];
   return Math.round(GZ[pos[2]]);
 }
+// slider value <-> plane index: the inline slider is mirrored in Petrel mode (Petrel IL grows as the internal
+// inline decreases), so moving right always increases the number shown
+const flipS = a => a === 0 && ilxlMode();
+const s2i = (a, v) => flipS(a) ? +$('s' + a).max - v : v;
+const i2s = (a, i) => flipS(a) ? +$('s' + a).max - i : i;
 function setPlane(a, i) {
-  const s = $('s' + a); pos[a] = Math.max(0, Math.min(+s.max, i)); s.value = pos[a]; drawPlane(a);
+  const s = $('s' + a); pos[a] = Math.max(0, Math.min(+s.max, i)); s.value = i2s(a, pos[a]); drawPlane(a);
 }
 function gotoPlane(a, v) {     // nearest plane to the typed number
   if (!isFinite(v)) return;
@@ -873,7 +882,7 @@ function applyAxes() {
     u[`scene.${k}.title.text`] = v.title; u[`scene.${k}.tickmode`] = v.tickmode;
     u[`scene.${k}.tickvals`] = v.tickvals; u[`scene.${k}.ticktext`] = v.ticktext; });
   Plotly.relayout(gd, u);
-  $('s0').style.direction = ilxlMode() ? 'rtl' : 'ltr';
+  $('s0').value = i2s(0, pos[0]);
   [0, 1].forEach(a => { $('v' + a).textContent = planeLabel(a); $('n' + a).value = planeNum(a); });
   if (probOpen) drawProb(); else if (ntgOpen) drawNTG();
 }
@@ -904,7 +913,7 @@ function nmCode(q, fi, fj, z) {   // facies code -> NM where outside the interva
 const catMax = () => prop.colors.length + 0.5;           // categorical colour range: classes + not-modelled slot
 const pfind = key => PROPS.find(p => p.key === key);
 let wellNR = null;            // user colour of the non-reservoir well cylinders (null = automatic)
-const STORE = 'roncador3d.colors';
+const STORE = 'roncador3d.colors.jifi';   // new key with the Ji-Fi palette: colours saved before are not reapplied
 function saveColors() {
   try {
     localStorage.setItem(STORE, JSON.stringify({ props: Object.fromEntries(PROPS.filter(p => p.colors).map(p => [p.key, p.colors])),
@@ -1436,7 +1445,7 @@ async function showWell(name, noMove) {
     const near = (arr, v) => arr.reduce((b, a, i) => Math.abs(a - v) < Math.abs(arr[b] - v) ? i : b, 0);
     pos[0] = near(META.gy, d.y); pos[1] = near(META.gx, d.x);
     const zmid = 0.5 * (d.z[0] + d.z[d.z.length - 1]); pos[2] = near(GZ, zmid);
-    [0, 1, 2].forEach(a => { $('s' + a).value = pos[a]; drawPlane(a); });
+    [0, 1, 2].forEach(a => { $('s' + a).value = i2s(a, pos[a]); drawPlane(a); });
   }
 }
 
@@ -1858,8 +1867,8 @@ async function setDomain(name) {
   PROPS.forEach(p => sel.insertAdjacentHTML('beforeend', `<option value="${p.key}">${p.label}</option>`));
   sel.onchange = async () => { await setProp(sel.value); savePrefs(); };
   [GI, GJ, GK].forEach((n, a) => {
-    const s = $('s' + a); s.min = 0; s.max = n - 1; s.step = 1; s.value = pos[a];
-    s.oninput = () => { pos[a] = +s.value; drawPlane(a); };
+    const s = $('s' + a); s.min = 0; s.max = n - 1; s.step = 1; s.value = i2s(a, pos[a]);
+    s.oninput = () => { pos[a] = s2i(a, +s.value); drawPlane(a); };
     $('on' + a).onchange = e => { Plotly.restyle(gd, { visible: e.target.checked }, [a]); drawHzLines(); };
   });
   document.querySelectorAll('.stepper button').forEach(b => {
