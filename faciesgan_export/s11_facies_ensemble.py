@@ -77,15 +77,18 @@ KDE_ND, KDE_NG = (3, KDE_GRID3) if KDE_RHO else (2, KDE_GRID)
 # evaluated at the depth-corrected point of its own trend (scripts/lowo_facies_trend.py); =twt: the same vs the
 # two-way time of the cell (the Ji-Fi trends are in TWT)
 FACIES_TREND_MODE = _os.environ.get("FACIESGAN_FACIES_TREND", "")
-# FACIESGAN_SIGNAL_W="a,b" (test, off by default): Ji-Fi-like fallback to the prior where the seismic is weak (s12
+# FACIESGAN_SIGNAL_W="a,b" (default 0.20,0.45 since 04/12/2026, "0" = off; scripts/lowo_signal_prior.py): Ji-Fi-like fallback to the prior where the seismic is weak (s12
 # signal_w): w = ramp of the local seismic RMS smoothed over +-FACIESGAN_SIGNAL_WIN samples; GBC and context members
 # mixed with the zone's well proportions, KDE tempered to L ** (ALPHA * w); w is saved in the previews
-SIGNAL_W = tuple(float(v) for v in _os.environ["FACIESGAN_SIGNAL_W"].split(",")) if _os.environ.get("FACIESGAN_SIGNAL_W") else None
+_sw = _os.environ.get("FACIESGAN_SIGNAL_W", "0.20,0.45")
+SIGNAL_W = tuple(float(v) for v in _sw.split(",")) if _sw not in ("", "0") else None
 SIGNAL_WIN = int(_os.environ.get("FACIESGAN_SIGNAL_WIN", "10"))
-# FACIESGAN_SW_CONG=<fraction> (test, needs SIGNAL_W): imposed prior - the basal-zone conglomerate proportion is raised
+# FACIESGAN_SW_CONG=<fraction> (default 0.50 since 04/12/2026, "0" = off; needs SIGNAL_W; scripts/lowo_sw_cong.py):
+# imposed prior - the basal-zone conglomerate proportion is raised
 # to <fraction> inside the Ji-Fi SW band (p. 42; linear taper over FACIESGAN_SW_TAPER m outside it); it enters only
 # through the weak-seismic fallback (1 - w), so cells with good signal (the wells) keep their seismic answer
-SW_CONG = float(_os.environ["FACIESGAN_SW_CONG"]) if _os.environ.get("FACIESGAN_SW_CONG") else None
+_sc = _os.environ.get("FACIESGAN_SW_CONG", "0.50")
+SW_CONG = float(_sc) if _sc not in ("", "0") and SIGNAL_W else None
 SW_TAPER = float(_os.environ.get("FACIESGAN_SW_TAPER", "500"))
 FACIES_TREND = FACIES_TREND_MODE in ("tvd", "twt")
 
