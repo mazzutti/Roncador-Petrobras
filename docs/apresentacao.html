@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Inversão de Roncador – Bloco Alto · Metodologia e Resultados</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reset.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.css">
+<style>
+:root{
+  --green:#8cc63f; --green-dark:#6e9f2c; --navy:#243f60; --ink:#111; --muted:#4a4a4a;
+  --line:#d6dfe3; --soft:#f3f7ee; --hc:#e6194b; --water:#4363d8; --nr:#4d4d4d; --sh:#e3c800;
+}
+html,body{background:#fff}
+.reveal{font-family:Arial,Helvetica,sans-serif;color:var(--ink);font-size:24px}
+.reveal .slides{text-align:left}
+.reveal .slides>section{padding:0;height:720px}
+.page{position:absolute;left:0;top:0;width:1280px;height:720px;overflow:hidden;background:#fff}
+
+/* L3C rail */
+.rail{position:absolute;left:0;top:0;width:104px;height:720px}
+.rail .g1{position:absolute;left:0;top:0;width:104px;height:58px;background:var(--green);box-shadow:3px 3px 6px rgba(0,0,0,.25)}
+.rail .w{position:absolute;left:0;top:58px;width:104px;height:216px;background:#fff;border-right:4px solid #d9d9d9}
+.rail .w span{position:absolute;left:52px;top:108px;transform:translate(-50%,-50%) rotate(-90deg);white-space:nowrap;
+  font-family:"Times New Roman",Times,serif;color:#3d3d3d;font-size:12.5px;line-height:1.05;text-align:center}
+.rail .w b{font-weight:400;font-size:20px;letter-spacing:-1px;margin-right:6px;vertical-align:middle;color:#555}
+.rail .g2{position:absolute;left:0;top:274px;width:104px;height:446px;background:var(--green);box-shadow:3px 0 6px rgba(0,0,0,.25)}
+.rail .num{position:absolute;left:0;bottom:22px;width:104px;text-align:center;color:#fff;font-weight:700;font-size:17px}
+
+.kicker{position:absolute;left:172px;top:62px;font-weight:700;color:var(--navy);font-size:34px;font-variant:small-caps;letter-spacing:.5px}
+.box{position:absolute;left:162px;top:126px;right:40px;bottom:46px;border:1.5px solid var(--green);padding:10px 16px 12px}
+.box h2{font-size:42px;font-weight:700;margin:0 0 6px;line-height:1.1;color:#000}
+.box h3{font-size:24px;font-weight:400;margin:0 0 8px}
+.box h3:before{content:"• "}
+ul.b{margin:0 0 0 30px;padding:0;list-style:disc}
+ul.b li{margin:4px 0;line-height:1.25}
+ul.b ul{margin:2px 0 0 26px;list-style:disc}
+ul.b ul li{font-size:.82em;margin:2px 0}
+.s{font-size:20px}
+.xs{font-size:16px;color:var(--muted)}
+code{font-family:Consolas,"Courier New",monospace;font-size:.86em;background:#eef3f5;padding:1px 5px;border-radius:3px}
+
+/* tables */
+table.t{border-collapse:collapse;width:100%;font-size:15.5px;line-height:1.3}
+table.t th{text-align:left;font-size:13px;letter-spacing:.06em;color:#55666f;background:#eef3f5;padding:7px 10px;border-bottom:1px solid var(--line)}
+table.t td{padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+table.t td:first-child{white-space:nowrap}
+
+/* flow cards */
+.cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:6px}
+.card{border:1px solid var(--line);border-radius:8px;border-top:5px solid var(--c);padding:10px 11px;font-size:13.5px;line-height:1.3;display:flex;flex-direction:column;background:#fff}
+.card h4{display:flex;align-items:center;gap:8px;font-size:17px;margin:0 0 8px;line-height:1.15}
+.card h4 i{font-style:normal;background:var(--c);color:#fff;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex:none}
+.card .it{border-left:3px solid #d0d8dc;padding-left:8px;margin:0 0 8px}
+.card .it b{display:block}
+.card .it .tag{font-family:Consolas,monospace;font-size:11.5px;background:#eef3f5;padding:0 4px;border-radius:3px;color:#456}
+.card .it span{color:#55666f}
+.card .foot{margin-top:auto;border-top:1px dashed var(--line);padding-top:7px;font-weight:700;color:var(--c);font-size:13.5px}
+
+/* figures */
+.fig{position:absolute}
+.fig img{display:block;width:100%;height:100%;object-fit:contain}
+.cap{font-size:13.5px;color:var(--muted);line-height:1.3;margin-top:4px}
+.right-text{position:absolute;font-size:22px;line-height:1.3}
+
+/* KPI tiles */
+.kpis{display:flex;gap:10px}
+.kpi{flex:1;background:var(--soft);border-left:5px solid var(--green);padding:8px 10px}
+.kpi b{display:block;font-size:30px;color:var(--navy);line-height:1.05}
+.kpi span{font-size:13.5px;color:var(--muted);line-height:1.2;display:block}
+
+.chain{display:flex;align-items:stretch;gap:0;margin:10px 0 0;font-size:14px}
+.chain div{flex:1;background:var(--soft);border:1px solid #cfe2b7;padding:7px 8px;text-align:center;line-height:1.25;position:relative;margin-right:16px}
+.chain div:after{content:"";position:absolute;right:-13px;top:50%;transform:translateY(-50%);border:7px solid transparent;border-left:8px solid var(--green-dark)}
+.chain div:last-child{margin-right:0}.chain div:last-child:after{display:none}
+.chain b{display:block;font-size:14.5px;color:var(--navy)}
+.pill{display:inline-block;padding:0 7px;border-radius:9px;color:#fff;font-size:.85em}
+a.lnk{color:var(--navy);text-decoration:underline}
+
+/* cover */
+.cover .banner{position:absolute;left:150px;top:14px;height:128px}
+.cover .ufsc{position:absolute;left:1030px;top:30px;height:92px}
+.cover .br{position:absolute;left:1112px;top:24px;height:100px}
+.cover .strip{position:absolute;left:108px;top:172px;width:1172px;height:340px;object-fit:cover;object-position:center 40%}
+.cover .ph{position:absolute;object-fit:cover;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.cover .ttl{position:absolute;left:428px;top:690px;width:680px;transform:translateY(-100%);text-align:center;font-size:36px;line-height:1.3;background:#fff;padding:2px 0 6px}
+</style>
+</head>
+<body>
+<div class="reveal"><div class="slides">
+
+<!-- 1 · capa -->
+<section data-n="1"><div class="page cover">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <img class="banner" src="apresentacao/l3c_banner.jpg" alt="L3C – Laboratório de Conexionismo e Ciências Cognitivas">
+  <img class="ufsc" src="apresentacao/ufsc.jpg" alt="UFSC">
+  <img class="br" src="apresentacao/petrobras.jpg" alt="Petrobras">
+  <img class="strip" src="apresentacao/capa_faixa.jpg" alt="">
+  <img class="ph" src="apresentacao/capa_sismica.jpg" style="left:120px;top:486px;width:312px;height:254px" alt="">
+  <img class="ph" src="apresentacao/capa_interprete.jpg" style="left:446px;top:506px;width:314px;height:186px" alt="">
+  <img class="ph" src="apresentacao/capa_3d.jpg" style="left:776px;top:490px;width:370px;height:236px" alt="">
+  <img class="ph" src="apresentacao/capa_plataforma.jpg" style="left:1162px;top:490px;width:108px;height:256px;object-position:40% 50%" alt="">
+  <div class="ttl">Inversão de Roncador – Bloco Alto<br>Metodologia e Resultados</div>
+</div></section>
+
+<!-- 2 · visão geral -->
+<section data-n="2"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Metodologia</div>
+  <div class="box">
+    <h2>Visão Geral:</h2>
+    <ul class="b" style="font-size:27px">
+      <li>O objetivo é ter um modelo 3D do reservatório de Roncador com propriedades elásticas e petrofísicas (VP, VS, ρ, φ, Sw, Vsh) e duas classificações de fácies: o código Ji-Fi do projeto (7 classes) e o esquema FAC4 do FaciesGAN (4 classes).</li>
+      <li>Os cubos servem de dados de treino para o FaciesGAN e também são exportados para o Petrel, na mesma grade e orientação do projeto.</li>
+      <li>A ideia central é combinar três fontes de informação, cada uma com seu ponto forte:
+        <ul>
+          <li>Poços dão a verdade vertical em alta resolução: perfis e fácies Ji-Fi.</li>
+          <li>Horizontes (só a pasta LTrace do Petrel) dão o arcabouço estrutural e estratigráfico.</li>
+          <li>Sísmica de 2005 (stacks AVA por ângulo e a inversão elástica) dá a variação lateral entre os poços.</li>
+        </ul></li>
+    </ul>
+  </div>
+</div></section>
+
+<!-- 3 · dados de entrada -->
+<section data-n="3"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Metodologia</div>
+  <div class="box">
+    <h2>Dados de Entrada:</h2>
+    <table class="t">
+      <tr><th>DADO</th><th>ORIGEM</th><th>USO</th></tr>
+      <tr><td>Perfis de<br>poços (LAS)</td><td><code>wells_jifi/*.las</code> (exportação do Petrel, com fácies Ji-Fi) e poços RokDoc (<code>pocos_rokdoc_novos</code>)</td><td>VP, VS, RHO, porosidade, saturação, argilosidade e fácies Ji-Fi</td></tr>
+      <tr><td>Trajetórias e<br>marcadores</td><td>Conjuntos de posição RokDoc; <code>marcadores/</code></td><td>Posição (X, Y, TVDSS) das amostras; controle da relação tempo-profundidade</td></tr>
+      <tr><td>Tempo-<br>profundidade</td><td>Tabelas de amarração OpenWorks KPSDM-14; checkshots</td><td>Converter a profundidade medida (MD) dos perfis para TWT</td></tr>
+      <tr><td>Horizontes</td><td>Pasta <code>Horizontes_Interpretation_LTrace</code> do projeto Petrel, exportada em CPS-3: FDM, MAzul, Ksis, RO300_t, RO330sA_t, RO330sA_b, RO300_b, Macaé. O FDM exportado cobre ~22 % da grade e foi completado com o FDM antigo (−1,9 ms).</td><td>Arcabouço com 7 horizontes (FDM → Macaé, 8 zonas); fácies modeladas entre Ksis e Macaé</td></tr>
+      <tr><td>Sísmica em<br>ângulos</td><td>AVA_BF001B de 2005: 0–9°, 9–18°, 18–27°, 27–36°, 2800–4500 ms a 4 ms, numeração do Petrel, atrasada +9 ms em relação aos horizontes. Vintage confirmado por teste de mapas 4D.</td><td>9–18°, 18–27°, 27–36°: atributos dos classificadores. Os quatro: entrada da inversão AVO.</td></tr>
+      <tr><td>Grade de<br>referência</td><td>Projeto Petrel <code>roncador_04-26-resampled_Tiago.ptd</code></td><td>Inlines, crosslines, cantos e janela de tempo</td></tr>
+    </table>
+  </div>
+</div></section>
+
+<!-- 4 · fluxo -->
+<section data-n="4"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Metodologia</div>
+  <div class="box">
+    <h2>Fluxo de Processo:</h2>
+    <div class="cards" style="margin-top:22px">
+      <div class="card" style="--c:#4a5a66"><h4><i>1</i>Dados de entrada</h4>
+        <div class="it"><b>Perfis de 46 poços</b><span>LAS com fácies (Petrel) e RokDoc</span></div>
+        <div class="it"><b>Horizontes LTrace</b><span>arcabouço de FDM a Macaé (7 horizontes)</span></div>
+        <div class="it"><b>Sísmica 2005</b><span>AVA BF001B, 4 faixas de ângulo</span></div>
+        <div class="it"><b>Tempo-profundidade</b><span>amarrações e checkshots</span></div>
+        <div class="foot" style="color:#4a5a66">Grade e janela do projeto Petrel</div></div>
+      <div class="card" style="--c:#3d7a8c"><h4><i>2</i>Preparação</h4>
+        <div class="it"><span class="tag">s01</span><b>Base de poços</b><span>MD → X, Y, TVDSS, TWT; fácies derivadas</span></div>
+        <div class="it"><span class="tag">s02</span><b>Cubos sísmicos</b><span>na grade 651 × 1011, 4 ms</span></div>
+        <div class="it"><span class="tag">s02b</span><b>Amarração</b><span>sintético × sísmica por poço</span></div>
+        <div class="foot">29 poços dentro da grade</div></div>
+      <div class="card" style="--c:#2c5c6e"><h4><i>3</i>Modelagem em tempo</h4>
+        <div class="it"><span class="tag">s03</span><b>Arcabouço + propriedades</b><span>8 zonas; tendência + sísmica + poços</span></div>
+        <div class="it"><span class="tag">s09·s10</span><b>Inversão AVO</b><span>AI, Vp/Vs, ρ; correlação 0,79 / 0,88 / 0,73</span></div>
+        <div class="foot">VP, VS, ρ, φ, Sw, Vsh + inversão</div></div>
+      <div class="card" style="--c:#a33a55"><h4><i>4</i>Fácies</h4>
+        <div class="it"><span class="tag">s11</span><b>Ensemble de 3 membros</b><span>sísmico (+ inversão) · bayesiano · contexto</span></div>
+        <div class="it"><b>Priors geológicos</b><span>volta ao prior sem sinal; conglomerado na faixa SW; Ji-Fi no RO200</span></div>
+        <div class="it"><b>Fluido + contatos O/A</b><span>separa água e HC pela posição</span></div>
+        <div class="it"><b>Cadeia de Markov</b><span>continuidade vertical</span></div>
+        <div class="foot">19 % de HC entre Ksis e Macaé</div></div>
+      <div class="card" style="--c:#24406b"><h4><i>5</i>Profundidade e entrega</h4>
+        <div class="it"><span class="tag">s04</span><b>Conversão para profundidade</b><span>ajustada aos checkshots, 5 m</span></div>
+        <div class="it"><span class="tag">s07</span><b>QC nos poços</b><span>mediana FAC4 0,89</span></div>
+        <div class="it"><span class="tag">s14</span><b>SEG-Y e horizontes</b><span>tempo e profundidade, grade do Petrel</span></div>
+        <div class="foot">FaciesGAN + Petrel</div></div>
+    </div>
+  </div>
+</div></section>
+
+<!-- 5 · arcabouço e modelagem inicial -->
+<section data-n="5"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Metodologia</div>
+  <div class="box">
+    <h2>Fluxo de Processo – Principais Etapas:</h2>
+    <h3>Arcabouço estrutural e Modelagem Inicial</h3>
+  </div>
+  <div class="fig" style="left:172px;top:236px;width:330px;height:232px"><img src="figs/arcabouco.png" alt="Arcabouço com 7 horizontes e coordenada relativa r na inline 2207"></div>
+  <div class="fig" style="left:506px;top:236px;width:330px;height:232px"><img src="figs/camadas_modelagem.png" alt="Modelagem de VP em três camadas no poço RO_047"></div>
+  <div class="cap" style="position:absolute;left:172px;top:474px;width:664px">Esquerda: os 7 horizontes do arcabouço dividem o volume em 8 zonas (inline 2207); a coordenada relativa r torna equivalentes as amostras de mesma posição estratigráfica. Direita: as três camadas no poço RO_047 (VP).</div>
+  <div class="right-text" style="left:858px;top:228px;width:370px;font-size:20.5px">
+    Cada propriedade é modelada em três camadas:
+    <ul class="b" style="margin-top:6px">
+      <li><b>Tendência:</b> tabela por (zona, r) a partir de todos os poços, mais um resíduo lateral por zona interpolado por inverso da distância.</li>
+      <li><b>Detalhe sísmico:</b> um HistGradientBoosting usa janelas verticais dos stacks para prever o resíduo em relação à tendência.</li>
+      <li><b>Condicionamento aos poços:</b> os resíduos nos poços são espalhados ao longo da estratigrafia com um núcleo gaussiano. As células dos poços recebem o valor medido.</li>
+    </ul>
+  </div>
+</div></section>
+
+<!-- 6 · inversão -->
+<section data-n="6"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Metodologia</div>
+  <div class="box">
+    <h2>Fluxo de Processo – Principais Etapas:</h2>
+    <h3>Inversão Sísmica Elástica</h3>
+  </div>
+  <div class="fig" style="left:172px;top:232px;width:620px;height:242px"><img src="figs/inversao.png" alt="Wavelets estimadas e AI × Vp/Vs por fácies"></div>
+  <div class="cap" style="position:absolute;left:172px;top:480px;width:620px">Esquerda: wavelets estimadas nos poços (uma por stack). Direita: AI × Vp/Vs nos perfis — Vp/Vs baixo marca o HC; água e não-reservatório se sobrepõem.</div>
+  <div class="right-text" style="left:812px;top:228px;width:420px;font-size:21px">
+    Inversão AVO simultânea bayesiana linearizada (Buland &amp; Omre, 2003):
+    <ul class="b" style="margin-top:6px">
+      <li><b>Modelo de reflexão:</b> Aki-Richards para m = [ln VP, ln VS, ln ρ].</li>
+      <li><b>Wavelets:</b> uma por stack, estimada por mínimos quadrados nos poços.</li>
+      <li><b>Ruído:</b> medido pelo resíduo do ajuste da wavelet.</li>
+      <li><b>Covariância a priori:</b> dos resíduos de alta frequência dos perfis.</li>
+    </ul>
+  </div>
+  <div class="kpis" style="position:absolute;left:172px;top:560px;width:1060px">
+    <div class="kpi"><b>0,79</b><span>correlação mediana com os perfis · AI</span></div>
+    <div class="kpi"><b>0,88</b><span>correlação mediana · Vp/Vs</span></div>
+    <div class="kpi"><b>0,73</b><span>correlação mediana · ρ</span></div>
+    <div class="kpi"><b>1,3–1,4</b><span>S/N das wavelets · pico ~12 Hz</span></div>
+  </div>
+</div></section>
+
+<!-- 7 · ensemble -->
+<section data-n="7"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Metodologia</div>
+  <div class="box">
+    <h2>Fluxo de Processo – Principais Etapas:</h2>
+    <h3>Geração de Fácies por Ensemble</h3>
+    <p class="s" style="margin:0 0 10px 22px;line-height:1.3">Em cada célula entre Ksis e Macaé, três classificadores independentes dão probabilidades para cada código de fácies; onde a sísmica é fraca, voltam às proporções da zona; a média é ajustada por um modelo de fluido com os contatos óleo/água; uma cadeia de Markov impõe continuidade vertical; e o pós-processamento aplica as regras do modelo.</p>
+    <table class="t" style="font-size:15px">
+      <tr><th>MEMBRO</th><th>O QUE USA</th><th>PONTO FORTE</th><th>PONTO FRACO</th></tr>
+      <tr><td><b>1 · Sísmico</b> (pg)</td><td>Janelas verticais dos stacks 9–18°, 18–27°, 27–36°, zona, <i>r</i>, tendências e AI, Vp/Vs, ρ invertidos</td><td>Acerta bem o HC</td><td>Reconhece mal a areia com água</td></tr>
+      <tr><td><b>2 · Bayesiano</b> (pb)</td><td>Impedâncias invertidas AI e EI30, por zona</td><td>Separa fluido pela física (Vp/Vs baixo = HC)</td><td>Depende da qualidade da inversão (S/N ≈ 1)</td></tr>
+      <tr><td><b>3 · Contexto</b> (pc)</td><td>Só estratigrafia: zona, <i>r</i>, tempo abaixo do fundo do mar, tendências</td><td>Sabe onde cada fácies costuma ocorrer</td><td>Não vê a variação lateral que a sísmica mostra</td></tr>
+    </table>
+    <div class="chain">
+      <div><b>3 membros</b>média das probabilidades</div>
+      <div><b>Volta ao prior</b>onde o sinal sísmico é fraco; conglomerado 0,50 na faixa SW</div>
+      <div><b>Fluido</b>X, Y, TVDSS, zona + contatos O/A de 6 poços</div>
+      <div><b>Markov</b>forward-backward na vertical</div>
+      <div><b>Pós-processamento</b>RO200 com proporções Ji-Fi; fora de Ksis–Macaé</div>
+    </div>
+  </div>
+</div></section>
+
+<!-- 8 · resultados: visualizador 3D -->
+<section data-n="8"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Resultados</div>
+  <div class="box">
+    <p style="font-size:27px;margin:0;line-height:1.25">Os resultados podem ser visualizados de forma rápida e interativa através de um Visualizador 3D como uma página html em qualquer browser</p>
+  </div>
+  <div class="fig" style="left:176px;top:222px;width:1050px;height:404px"><img src="apresentacao/viewer_3d.png" alt="Visualizador 3D: probabilidade e espessura de areia conglomerática sobre o horizonte Ksis, com os poços"></div>
+  <div class="cap" style="position:absolute;left:176px;top:632px;width:1050px">Espessura líquida de areia conglomerática (FAC7) entre Ksis e Macaé, drapeada sobre o topo do intervalo, com as trajetórias e as fácies dos poços. Planos de fácies, probabilidades, NTG e propriedades são escolhidos no painel lateral. <a class="lnk" href="https://mazzutti.github.io/Roncador-Petrobras/facies_3d.html" target="_blank">mazzutti.github.io/Roncador-Petrobras/facies_3d.html</a></div>
+</div></section>
+
+<!-- 9 · mapa de areia conglomerática -->
+<section data-n="9"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Resultados</div>
+  <div class="box">
+    <h2 style="font-size:34px">Espessura líquida de areia conglomerática (Ksis–Macaé)</h2>
+  </div>
+  <div class="fig" style="left:172px;top:184px;width:1060px;height:390px"><img src="apresentacao/viewer_ntg_mapa.png" alt="Mapa de espessura líquida de areia conglomerática com os poços"></div>
+  <div class="right-text" style="left:172px;top:576px;width:1060px;font-size:15px;line-height:1.22">
+    <ul class="b" style="margin-left:22px;columns:2;column-gap:36px">
+      <li>NTG × espessura do intervalo, a partir do cubo de fácies FAC7.</li>
+      <li>Média do mapa <b>7,9 ms</b>; nos 27 poços, <b>11,1 ms</b> (mapa − poço: +3,1 ms).</li>
+      <li>Corredor N–S perto de RO_45D / RO_004, com até ~90 ms.</li>
+      <li>Faixa SW: reproduz a faixa do mapa de conglomerado do Ji-Fi. Ali a sísmica é fraca (w ≈ 0,2) e o modelo usa o prior de conglomerado 0,50 na zona basal.</li>
+      <li>Zona basal na faixa SW: <b>71 %</b> conglomerado, 27 % brine (fora dela: 26 % e 33 %).</li>
+    </ul>
+    <p class="xs" style="margin:2px 0 0 22px;font-size:13.5px">A faixa SW é premissa geológica (a mesma do Ji-Fi): nenhum poço cego a testa.</p>
+  </div>
+</div></section>
+
+<!-- 10 · seção -->
+<section data-n="10"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Resultados</div>
+  <div class="box">
+    <h2 style="font-size:34px">Sísmica, propriedades e fácies na mesma seção</h2>
+  </div>
+  <div class="fig" style="left:172px;top:188px;width:580px;height:476px"><img src="figs/secao_inline.png" alt="Inline central em profundidade: sísmica, VP modelado e fácies FAC4"></div>
+  <div class="fig" style="left:764px;top:188px;width:300px;height:300px"><img src="figs/ensemble_membros.png" alt="Etapas do ensemble na inline 2207"></div>
+  <div class="right-text" style="left:1074px;top:192px;width:160px;font-size:14px;line-height:1.3;color:#4a4a4a">Cada etapa do ensemble refina a anterior: membros, média, fluido, Markov e o FAC4 final.</div>
+  <div class="right-text" style="left:770px;top:478px;width:460px;font-size:17px">
+    <ul class="b" style="margin-left:22px">
+      <li>Pacote de arenito com HC contínuo entre ~2800 e 3400 m TVDSS.</li>
+      <li>Arenito com água na base e aprofundando para leste, abaixo dos contatos.</li>
+      <li>VP modelado segue as camadas do arcabouço e a sísmica.</li>
+    </ul>
+  </div>
+  <div class="xs" style="position:absolute;left:770px;top:630px;width:460px;font-size:13px">Inline central em profundidade: sísmica (full stack), VP modelado e fácies FAC4 (<span style="color:var(--nr)">■</span> NR, <span style="color:var(--sh)">■</span> argiloso, <span style="color:var(--water)">■</span> água, <span style="color:var(--hc)">■</span> HC).</div>
+</div></section>
+
+<!-- 11 · fluido -->
+<section data-n="11"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Resultados</div>
+  <div class="box">
+    <h2 style="font-size:34px">Distribuição de fluido</h2>
+  </div>
+  <div class="fig" style="left:172px;top:188px;width:640px;height:272px"><img src="figs/mapas_espessura.png" alt="Mapas de espessura de arenito com HC e com água"></div>
+  <div class="fig" style="left:172px;top:468px;width:520px;height:232px"><img src="figs/modelo_fluido.png" alt="Modelo de fluido p(HC) numa seção"></div>
+  <div class="right-text" style="left:836px;top:196px;width:396px;font-size:19px">
+    <ul class="b" style="margin-left:22px">
+      <li>HC concentrado no centro do campo; água no noroeste e no leste/sudeste.</li>
+      <li>p(HC) aprendido só nas areias, por X, Y, TVDSS e zona, e combinado com os contatos óleo/água de 6 poços (3018–3237 m TVDSS).</li>
+      <li>O fluido só redistribui água × HC; a quantidade de areia vem do ensemble.</li>
+    </ul>
+    <div class="kpis" style="margin-top:14px;flex-wrap:wrap">
+      <div class="kpi" style="flex:1 1 40%"><b style="color:var(--hc)">19,2 %</b><span>arenito com HC</span></div>
+      <div class="kpi" style="flex:1 1 40%"><b style="color:var(--water)">9,7 %</b><span>arenito com água</span></div>
+      <div class="kpi" style="flex:1 1 40%"><b style="color:var(--nr)">70,8 %</b><span>não-reservatório</span></div>
+      <div class="kpi" style="flex:1 1 40%"><b style="color:#a08c00">0,3 %</b><span>arenito argiloso</span></div>
+    </div>
+    <p class="xs" style="margin:6px 0 0">Proporções FAC4 no intervalo Ksis–Macaé.</p>
+  </div>
+</div></section>
+
+<!-- 12 · poço cego -->
+<section data-n="12"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Resultados</div>
+  <div class="box">
+    <h2 style="font-size:34px">Validação em poço cego (deixa um poço de fora)</h2>
+  </div>
+  <div class="kpis" style="position:absolute;left:172px;top:188px;width:1060px">
+    <div class="kpi"><b>77,4 %</b><span>acerto FAC4 em todas as células de poço</span></div>
+    <div class="kpi"><b>0,84</b><span>acerto mediano por poço</span></div>
+    <div class="kpi"><b>89 %</b><span>recall de arenito com HC</span></div>
+    <div class="kpi"><b>61 %</b><span>recall de arenito com água (54 % sem o modelo de fluido)</span></div>
+    <div class="kpi"><b>58,5 %</b><span>acerto balanceado pelas 4 classes</span></div>
+  </div>
+  <div class="fig" style="left:172px;top:282px;width:740px;height:312px"><img src="figs/lowo.png" alt="Acerto por poço cego e recall por classe"></div>
+  <div class="fig" style="left:920px;top:276px;width:316px;height:258px"><img src="figs/confusao.png" alt="Matriz de confusão FAC4 em poço cego"></div>
+  <div class="cap" style="position:absolute;left:172px;top:604px;width:1060px">Cada poço é previsto por um modelo treinado sem ele. Esquerda: acerto por poço e recall por classe. Direita: matriz de confusão normalizada por linha — o arenito argiloso (poucas células, camadas finas) se divide entre NR e HC; a água, quando erra, vira NR ou argiloso.</div>
+</div></section>
+
+<!-- 13 · mapa + QC -->
+<section data-n="13"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Resultados</div>
+  <div class="box">
+    <h2 style="font-size:34px">Acerto no mapa e QC nos poços</h2>
+  </div>
+  <div class="fig" style="left:172px;top:188px;width:470px;height:330px"><img src="figs/lowo_mapa.png" alt="Mapa com o acerto em poço cego por poço"></div>
+  <div class="fig" style="left:656px;top:188px;width:578px;height:374px"><img src="figs/qc_RO_047.png" alt="QC do poço RO_047: perfis contra os cubos"></div>
+  <div class="right-text" style="left:172px;top:528px;width:470px;font-size:16.5px">
+    <ul class="b" style="margin-left:22px">
+      <li>Melhores em poço cego: RO_06A 0,94, RO_31A 0,93, RO_78DA 0,91.</li>
+      <li>Piores: RO_88D 0,53, RO_082_teste 0,54, RO_45D 0,60 — camadas finas e arenito argiloso.</li>
+    </ul>
+  </div>
+  <div class="cap" style="position:absolute;left:656px;top:568px;width:578px">QC no RO_047: perfis (cinza) × cubos modelados (vermelho) e fácies do poço × cubo. Com todos os poços no treino, o acerto FAC4 mediano é <b>0,89</b> (RO_047 0,92).</div>
+</div></section>
+
+<!-- 14 · síntese -->
+<section data-n="14"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="kicker">Resultados</div>
+  <div class="box">
+    <h2>Síntese:</h2>
+    <ul class="b" style="font-size:23px">
+      <li>Modelo 3D de Roncador entre Ksis e Macaé, na grade do Petrel, em tempo e em profundidade: VP, VS, ρ, φ, Sw, Vsh, inversão AVO e fácies FAC7 / FAC4.</li>
+      <li>Validação honesta em poço cego: <b>77,4 %</b> de acerto FAC4, mediana <b>0,84</b> por poço, <b>89 %</b> do HC reconhecido; <b>0,89</b> com todos os poços no treino.</li>
+      <li>O ensemble combina sísmica, física de rochas e estratigrafia; o modelo de fluido e os contatos O/A separam água de HC, e a cadeia de Markov dá continuidade vertical.</li>
+      <li>Onde a sísmica não tem sinal, o modelo volta às proporções da zona — como a inversão Ji-Fi — e reproduz a faixa de conglomerado do SW.</li>
+      <li>Limites: arenito argiloso quase não é reconhecido (camadas finas em células de ~5 m), e a faixa SW é premissa geológica, sem poço que a teste.</li>
+      <li>Os cubos alimentam o FaciesGAN e são entregues ao Petrel (SEG-Y e horizontes); o visualizador 3D permite explorá-los no browser.</li>
+    </ul>
+  </div>
+</div></section>
+
+</div></div>
+<script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.js"></script>
+<script>
+document.querySelectorAll('.reveal .slides > section').forEach(s => {
+  const n = s.querySelector('.num'); if (n) n.textContent = s.dataset.n;
+});
+Reveal.initialize({width:1280, height:720, margin:0.02, center:false, hash:true, transition:'fade',
+  controls:true, progress:true, slideNumber:false, pdfSeparateFragments:false});
+</script>
+</body>
+</html>
