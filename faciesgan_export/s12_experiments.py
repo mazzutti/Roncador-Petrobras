@@ -862,6 +862,19 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         d["well_median"] = round(float(perwell.median()), 3)
         d["wells"] = {k: round(float(x), 3) for k, x in perwell.items()}
         d["confusion"] = confusion4(p4, y4)
+        # FAC7 (Ji-Fi template codes) scores of the same predictions
+        p7, y7 = pred[m].astype(int), y[m].astype(int)
+        cl7 = sorted(C.FACIES7)
+        rec7 = {int(c): round(float((p7[y7 == c] == c).mean()), 3) for c in cl7 if (y7 == c).any()}
+        d["acc7"], d["bal7"], d["recall7"] = (round(float((p7 == y7).mean()), 4),
+                                              round(float(np.mean(list(rec7.values()))), 4), rec7)
+        pw7 = pd.Series(p7 == y7).groupby(wn[m]).mean()
+        d["well_median7"], d["wells7"] = round(float(pw7.median()), 3), {k: round(float(x), 3) for k, x in pw7.items()}
+        ok7 = np.isin(p7, cl7) & np.isin(y7, cl7)
+        iy, ip = np.searchsorted(cl7, y7[ok7]), np.searchsorted(cl7, p7[ok7])
+        d["confusion7"] = {"classes": cl7, "counts": np.bincount(iy * len(cl7) + ip, minlength=len(cl7) ** 2)
+                           .reshape(len(cl7), len(cl7)).tolist()}
+        print(f"{'':34s} FAC7 {d['acc7']:.3f} bal {d['bal7']:.3f} well-median {d['well_median7']:.3f} recall {rec7}", flush=True)
         thin, yy4 = thin_sand_mask(S, y)
         mm = np.nonzero(m)[0]
         th, sd = thin[mm] & (y4 >= 1), (y4 >= 1)
