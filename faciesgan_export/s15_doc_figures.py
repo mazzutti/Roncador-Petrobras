@@ -104,7 +104,7 @@ def fig_base_map(c):
 
 def _wells_for_framework(c):
     """Well samples (TWT with the accepted synthetic-tie shift), FAC4, inside/outside flag, and the TWT of
-    the RO300 markers (RO310_t = top of the RO300 sequence, RO300_b) along each well."""
+    the markers of the top and base of the facies interval (config.MARKER_ALIASES, e.g. RO310_t for RO300_t)."""
     w = pd.read_parquet(C.WORK / "wells.parquet", columns=["WELL", "MD", "TWT", "TVDSS", "X", "Y", "IL", "XL", "FAC7", "SW"])
     w = w[np.isfinite(w.TWT)]
     ties = C.WORK / "well_ties.csv"
@@ -125,8 +125,9 @@ def _wells_for_framework(c):
         if m is None:
             continue
         g = g.sort_values("MD")
-        for col, lab in (("RO310_t", "RO300_t"), ("RO300_b", "RO300_b")):
-            if col in mk.columns and np.isfinite(mk.loc[m, col]) and g.MD.min() <= mk.loc[m, col] <= g.MD.max():
+        for lab in C.RESERVOIR_INTERVAL:
+            col = next((a for a in C.MARKER_ALIASES.get(lab, [lab]) if a in mk.columns), None)
+            if col is not None and np.isfinite(mk.loc[m, col]) and g.MD.min() <= mk.loc[m, col] <= g.MD.max():
                 md = float(mk.loc[m, col])
                 marks.append(dict(well=name, hz=lab, TWT=np.interp(md, g.MD, g.TWT), IL=np.interp(md, g.MD, g.IL),
                                   XL=np.interp(md, g.MD, g.XL)))
@@ -134,7 +135,7 @@ def _wells_for_framework(c):
 
 
 def fig_framework_wells(c):
-    """Framework (FDM / RO300_t / RO300_b) with the wells: maps of the RO300 horizons and thickness with the
+    """Framework with the wells: maps of the top / base of the facies interval and its thickness with the
     well paths, and inline sections with the seismic, the LTrace horizons and the wells (FAC4 + markers)."""
     w, inside, marks = _wells_for_framework(c)
     ils, xls, ts, hs, names = c["ils"], c["xls"], c["ts"], c["hs"], c["names"]
@@ -174,7 +175,7 @@ def fig_framework_wells(c):
         ax.set_title(title)
         ax.set_xlabel("X UTM (km)")
     axs[0].set_ylabel("Y UTM (km)")
-    fig.suptitle("Arcabouço RO300 (horizontes LTrace) com as trajetórias dos poços dentro da grade (preto) e fora "
+    fig.suptitle(f"Intervalo {C.RESERVOIR_INTERVAL[0]}–{C.RESERVOIR_INTERVAL[1]} (horizontes LTrace) com as trajetórias dos poços dentro da grade (preto) e fora "
                  "(cinza); losangos vermelhos: marcador do poço no horizonte", fontsize=11)
     save(fig, "arcabouco_mapas_pocos")
 
@@ -190,8 +191,9 @@ def fig_framework_wells(c):
         if len(picks) == 3:
             break
     seis = np.load(C.WORK / "seis_near.npy", mmap_mode="r")
-    others = [n for n in R.horizon_names() if n not in names and n not in ("FDM",)]
-    oth = {n: R.load_horizon(n)[np.ix_(ils - C.NHZ_IL0, xls - C.NHZ_XL0)] for n in others}
+    others = [n for n in R.horizon_names() if n not in C.RESERVOIR_INTERVAL and n != "FDM"]
+    oth = {n: hs[names.index(n)] if n in names else R.load_horizon(n)[np.ix_(ils - C.NHZ_IL0, xls - C.NHZ_XL0)]
+           for n in others}
     fig, axs = plt.subplots(len(picks), 1, figsize=(15, 5.2 * len(picks)), constrained_layout=True)
     for ax, k in zip(np.atleast_1d(axs), sorted(picks)):
         t0 = np.nanmin(top[k]) - 150
@@ -239,7 +241,7 @@ def fig_framework_wells(c):
     handles = [plt.Line2D([], [], color="#f58231", lw=2, label=C.RESERVOIR_INTERVAL[0]),
                plt.Line2D([], [], color="#e6194b", lw=2, label=C.RESERVOIR_INTERVAL[1]),
                plt.Line2D([], [], color="#2f7d8f", lw=0.8, ls="--", label="outros horizontes LTrace"),
-               plt.Line2D([], [], color="k", lw=3, label="marcador do poço (RO310_t / RO300_b)")]
+               plt.Line2D([], [], color="k", lw=3, label="marcador do poço no topo / base do intervalo")]
     handles += [Patch(color=F4_COL[k], label=F4_NAME[k]) for k in range(4)] + [Patch(color="0.75", label="sem fácies")]
     fig.legend(handles=handles, loc="lower center", ncol=5, fontsize=8, bbox_to_anchor=(0.5, -0.03))
     save(fig, "arcabouco_secoes_pocos")
@@ -779,6 +781,8 @@ def lowo_results():
     for p in (C.WORK / "experiments.json", C.ROOT / "faciesgan_work" / "experiments.json"):
         if p.exists():
             d = json.loads(p.read_text())
+            if "s11cfg|fluidHOA_g3.0_zp0.5" in d:            # branch ksis-macae production (scripts/lowo_production.py)
+                return d["s11cfg|fluidHOA_g3.0_zp0.5"], d.get("s11cfg|ens3_markov"), "configuração atual"
             if "s11cfg|fluid_g3.0" in d:
                 return d["s11cfg|fluid_g3.0"], d.get("s11cfg|ens3_markov"), "grade atual"
             if "fluid2|fluid_g3.0" in d:
@@ -1010,7 +1014,9 @@ def fig_section_and_maps(c):
     vp = np.load(C.OUT / "cubes" / "vp.npy", mmap_mode="r")
     i = len(il) // 2
     f = np.asarray(fac[i], float)
-    q0, q1 = np.searchsorted(z, 2600), np.searchsorted(z, 3400)
+    res = np.nonzero((f >= 1).any(0))[0]                     # depth samples with reservoir facies on the section
+    q0, q1 = (max(0, res.min() - 30), min(len(z) - 1, res.max() + 30)) if len(res) else (
+        np.searchsorted(z, 2600), np.searchsorted(z, 3400))
     ext = [xl[0], xl[-1], z[q1], z[q0]]
     fig, ax = plt.subplots(3, 1, figsize=(11, 9), sharex=True, constrained_layout=True)
     s = np.asarray(seis[i], float)[:, q0:q1].T
