@@ -1129,3 +1129,9 @@ $py = ".venv\Scripts\python.exe"
 </footer>
 </main>
 </div>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+mermaid.initialize({startOnLoad: false, theme: dark ? "dark" : "default"});
+mermaid.run({querySelector: "pre.mermaid"});
+</script>
