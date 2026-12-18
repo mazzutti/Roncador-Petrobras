@@ -3,7 +3,7 @@
 # database, ties and seismic cubes are copied from the main run (s01 / s02 / s02b unchanged). Nothing is
 # written to E:\Roncador_FaciesGAN_petrelgrid or to the main project folder.
 #   powershell -ExecutionPolicy Bypass -File scripts\chain_ksis.ps1
-$P = "E:\Roncador-Petrobras-ksis-macae"
+$P = "C:\Users\Tiago Mazzutti\Desktop\Roncador-Petrobras"   # was the ksis-macae worktree (removed 18/12/2026)
 $M = "E:\Roncador_FaciesGAN_petrelgrid\work"          # main run (read only)
 $W = "E:\Roncador_FaciesGAN_ksis\work"
 Set-Location $P
