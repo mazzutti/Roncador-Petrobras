@@ -53,7 +53,30 @@ HC = (9, 10)
 # ---------------------------------------------------------------------------------------------
 # data
 # ---------------------------------------------------------------------------------------------
-def load(ties_v2=None, seis_dir=None):
+SPEC_HZ = (15.0, 25.0, 35.0)
+
+
+def trace_attributes(tr, dt_ms):
+    """Thin-bed sensitive attributes of one trace (nt,): Hilbert envelope, instantaneous frequency (Hz) and
+    spectral-decomposition amplitudes at SPEC_HZ (Morlet, 3 cycles) -> (nt, 2 + len(SPEC_HZ))."""
+    from scipy.signal import fftconvolve, hilbert
+    tr = np.nan_to_num(np.asarray(tr, float))
+    a = hilbert(tr)
+    env = np.abs(a)
+    ph = np.unwrap(np.angle(a))
+    f = np.gradient(ph) / (2 * np.pi * dt_ms * 1e-3)
+    w = np.convolve(env ** 2, np.ones(5), "same") + 1e-12
+    f = np.convolve(f * env ** 2, np.ones(5), "same") / w        # envelope-weighted, smoothed
+    out = [env, np.clip(f, 0, 80)]
+    tt = np.arange(-40, 41) * dt_ms * 1e-3
+    for fc in SPEC_HZ:
+        s = 3.0 / (2 * np.pi * fc)
+        wav = np.exp(2j * np.pi * fc * tt) * np.exp(-0.5 * (tt / s) ** 2)
+        out.append(np.abs(fftconvolve(tr, wav / np.abs(wav).sum(), "same")))
+    return np.stack(out, 1)
+
+
+def load(ties_v2=None, seis_dir=None, attrs=False):
     """Well cells with seismic features (at K + TIEK), inverted features and TVDSS.
     ties_v2: {well: (shift_samples, stretch, kc)} replaces the s02b tie (TIEK varies along the well).
     seis_dir: read the seis_*.npy stacks from this folder instead of WORK (e.g. QMarine2012 on the same grid)."""
@@ -73,10 +96,13 @@ def load(ties_v2=None, seis_dir=None):
     inv = {p: np.load(C.WORK / f"time_INV_{p}.npy", mmap_mode="r") for p in INV_PROPS}
     cubes = {s: np.load((seis_dir or C.WORK) / f"seis_{s}.npy", mmap_mode="r") for s in STACKS}
     scale = {s: float(np.std(cubes[s][::8, ::8, :])) for s in STACKS}
-    rows, feats, seis = [], [], []
+    rows, feats, seis, att = [], [], [], []
     for (i, j), g in S.groupby(["I", "J"], sort=False):
         k = np.clip(g.K.values + g.TIEK.values, 0, len(ts) - 1)
         seis.append(seismic_features(cubes, scale, i, np.array([j]), k))
+        if attrs:                                   # attributes of the 3 stacks at the cell (normalised)
+            att.append(np.hstack([trace_attributes(np.asarray(cubes[s][i, j], float), C.DT)[k] /
+                                  np.array([scale[s], 40.0] + [scale[s]] * len(SPEC_HZ)) for s in STACKS]))
         kk = np.clip(k[:, None] + np.array([-1, 0, 1])[None], 0, len(ts) - 1)
         with np.errstate(all="ignore"):
             feats.append(np.stack([np.nanmean(np.log(np.asarray(inv[p][i, j])[kk]), 1) for p in INV_PROPS], 1))
@@ -85,7 +111,30 @@ def load(ties_v2=None, seis_dir=None):
     F = np.concatenate(feats)
     jz = set(np.unique(S.ZONE[S.FAC7.notna() & S.JIFI]))
     S.loc[S.FAC7.notna() & ~S.JIFI & ~S.ZONE.isin(jz), "FAC7"] = np.nan
+    if attrs:
+        return S, F, np.concatenate(seis), np.concatenate(att).astype(np.float32)
     return S, F, np.concatenate(seis)
+
+
+def thin_sand_mask(S, y, max_cells=2):
+    """Cells of sand beds (FAC4 >= 1) at most max_cells thick along each well column (consecutive KT)."""
+    y4 = np.where(np.isfinite(y), C.facies7_to_4(np.nan_to_num(y, nan=-1), S.SW.values), -1)
+    thin = np.zeros(len(S), bool)
+    for _, g in S.groupby("WELL"):
+        o = g.index.values[np.argsort(g.KT.values)]
+        kt, sand = S.KT.values[o], y4[o] >= 1
+        n, a = len(o), 0
+        while a < n:
+            if not sand[a]:
+                a += 1
+                continue
+            b = a
+            while b + 1 < n and sand[b + 1] and kt[b + 1] - kt[b] == 1:
+                b += 1
+            if b - a + 1 <= max_cells:
+                thin[o[a:b + 1]] = True
+            a = b + 1
+    return thin, y4
 
 
 # ---------------------------------------------------------------------------------------------
@@ -218,8 +267,9 @@ def gassmann(vp, vs, rho, phi, sw, vsh, sw_new):
     return vp2, vs2, rho2
 
 
-def gassmann_aug(S, F, y):
-    """Fluid-substituted copies: rows (index into S, new class, dF (n,3))."""
+def gassmann_aug(S, F, y, keep_cong=False):
+    """Fluid-substituted copies: rows (index into S, new class, dF (n,3)). keep_cong: the substituted copies of the
+    conglomerate stay conglomerate (class 2; lithology, any fluid) instead of becoming brine / oil sand."""
     vp, vs, rho, phi, sw, vsh = (S[c].values.astype(float) for c in ("VP", "VS", "RHO", "PHI", "SW", "VSH"))
     good = np.isfinite(vp) & np.isfinite(vs) & (vs > 0.3) & np.isfinite(rho) & np.isfinite(phi) & np.isfinite(sw)
     hc = good & (np.isin(y, HC) | ((y == 2) & (sw < 0.5)))
@@ -232,7 +282,8 @@ def gassmann_aug(S, F, y):
                       np.log(vp2 / vs2) - np.log(vp[idx] / vs[idx]),
                       np.log(rho2) - np.log(rho[idx])], 1)
         ok = np.isfinite(d).all(1)
-        out_i.append(idx[ok]); out_c.append(np.full(ok.sum(), cnew)); out_d.append(d[ok])
+        cc = np.where((y[idx] == 2) & keep_cong, 2, cnew)
+        out_i.append(idx[ok]); out_c.append(cc[ok]); out_d.append(d[ok])
     idx, cn, d = np.concatenate(out_i), np.concatenate(out_c), np.concatenate(out_d)
     # band-limit the change like the inversion (3-sample mean along each well column)
     key = S.WELL.values[idx]
@@ -333,19 +384,120 @@ def fit_trend(Z, d, w):
     return np.linalg.lstsq(A, Z * np.sqrt(w)[:, None], rcond=None)[0]
 
 
+def compaction_slope(Z, d, y, w, m):
+    """Slope (2,) of Z (n, 2) vs d shared by all classes (pooled within-class weighted regression on mask m) and
+    the reference depth (weighted median of d on m)."""
+    m = m & np.isfinite(d) & np.isfinite(y)
+    num, den = np.zeros(Z.shape[1]), 0.0
+    for c in np.unique(y[m]):
+        k = m & (y == c)
+        if k.sum() < 5:
+            continue
+        ww = w[k]
+        dc = d[k] - np.average(d[k], weights=ww)
+        num += (ww[:, None] * dc[:, None] * (Z[k] - np.average(Z[k], 0, weights=ww))).sum(0)
+        den += (ww * dc ** 2).sum()
+    o = np.argsort(d[m])
+    cw = np.cumsum(w[m][o])
+    return num / max(den, 1e-9), float(d[m][o][np.searchsorted(cw, cw[-1] / 2)])
+
+
+def detrend(Z, d, sl, d0):
+    dd = np.where(np.isfinite(d), d - d0, 0.0)
+    return Z - dd[:, None] * sl[None]
+
+
+def local_rms(sf):
+    """local seismic RMS of the cells: amplitudes of the near / mid / far lag windows (+-16 ms, cube-std units)"""
+    na = len(STACKS) * len(M.LAGS)
+    return np.sqrt(np.mean(np.asarray(sf[:, :na], float) ** 2, 1))
+
+
+def smooth_time(r, win):
+    """moving mean along the last axis (2 * win + 1 samples, NaN-aware, shortened at the ends)"""
+    v = np.where(np.isfinite(r), r, 0.0)
+    n = np.isfinite(r).astype(float)
+    k = np.ones(2 * win + 1)
+    f = lambda a: np.apply_along_axis(lambda x: np.convolve(x, k, "same"), -1, a)
+    return f(v) / np.maximum(f(n), 1e-9)
+
+
+def signal_weight(r, ab):
+    """signal reliability w in [0, 1]: linear ramp of the smoothed local RMS between ab = (a, b)"""
+    return np.clip((r - ab[0]) / (ab[1] - ab[0]), 0.0, 1.0)
+
+
+# Ji-Fi SW conglomerate band (apresentacao_roncador_oficial.pdf p. 42), UTM m
+SW_BAND = np.array([(412800, 7565150), (412800, 7566500), (414800, 7567250), (416800, 7567900), (418600, 7568300),
+                    (419400, 7567600), (418300, 7566900), (416300, 7566100), (414600, 7565150)], float)
+
+
+def band_weight(x, y, taper=500.0):
+    """1 inside the SW band, linear to 0 at `taper` m outside it"""
+    import shapely
+    poly = shapely.Polygon(SW_BAND)
+    d = shapely.distance(poly, shapely.points(np.asarray(x, float), np.asarray(y, float)))
+    return np.clip(1.0 - np.nan_to_num(d, nan=1e9) / taper, 0.0, 1.0)
+
+
+def band_prior(pz, classes, zb, target):
+    """zone proportions with the conglomerate of zone zb raised to `target` (others rescaled) - imposed SW prior"""
+    q = pz.copy()
+    ci = list(classes).index(2)
+    rest = q[zb].sum() - q[zb, ci]
+    q[zb] *= (1.0 - target) / max(rest, 1e-9)
+    q[zb, ci] = target
+    return q
+
+
+def band_mix(pz, pzb, zone, bw):
+    """per-cell prior: pzb blended in with band weight bw (only zones where pzb differs, i.e. the basal zone)"""
+    return (1.0 - bw[:, None]) * pz[zone] + bw[:, None] * pzb[zone]
+
+
+def well_signal(SE, wn, kt, win):
+    """smoothed local RMS of the well cells (moving mean along each well's time samples)"""
+    r0, out = local_rms(SE), np.full(len(SE), np.nan)
+    for w in np.unique(wn):
+        ix = np.nonzero(wn == w)[0]
+        k = kt[ix] - kt[ix].min()
+        a = np.full(k.max() + 1, np.nan)
+        a[k] = r0[ix]
+        out[ix] = smooth_time(a, win)[k]
+    return out
+
+
 def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra_scores=False, y_train=None,
-        return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None):
+        return_post=False, fluid_modes=("hgb",), contacts=None, n_real=0, facies_trend=None,
+        cong_betas=(), cong_th=None, cong_zone=None, trend_dvar=None, zone_prior=None, zp_betas=(),
+        litho_split=False, keep_cong=False, elastic_detrend=False, kde_rho=False, gbc_inv=False, signal_w=None,
+        signal_win=10, sw_cong=None, sw_taper=500.0):
     """y_train: training/test labels replacing S.FAC7 (experiment B); return_post: also return the posterior
     marginals (len(S), nc) of every variant and the class list (experiment A); fluid_modes: fluid models tested
     ('hgb' current trees on X, Y, TVDSS, zone -> variant fluid_g*; 'jit' the same averaged over positions shifted
     up to 400 m -> fluidJ_g*; 'idw' smooth kernel interpolation of the wells' HC fraction -> fluidI_g*).
     facies_trend: depth trend per facies removed before the (AI, EI) KDE of the Bayesian member, as the
     per-facies depth trends of the Ji-Fi inversion: 'tvd' linear in TVDss per facies, 'tvdz' per facies and
-    zone, 'tbs' linear in the time below the seabed per facies."""
+    zone, 'tbs' linear in the time below the seabed per facies.
+    elastic_detrend: compaction trend of (AI, EI30) vs TVDSS removed before every KDE (Bayesian members of production
+    and litho split): ONE slope shared by all classes (pooled within-class regression on the training wells of the
+    fold, intercepts per class), referred to the training median TVDSS; cells without TVDSS are left unchanged.
+    kde_rho: the KDE likelihoods are 3-D (log AI, log EI30, log RHO of the inversion) instead of (AI, EI30).
+    signal_w (a, b): Ji-Fi-like fallback to the prior where the seismic is weak. w = ramp of the local seismic RMS
+    (smoothed over +-signal_win samples) between a and b; the GBC and context members are mixed with the zone's
+    well proportions, w * p + (1 - w) * p_zone, and the KDE likelihood is tempered to L ** (0.5 * w), so w = 0 gives
+    the zone proportions (before the Markov chain, fluid and zone prior).
+    gbc_inv: the inverted log AI / VpVs / RHO are added to the features of the seismic GBC members (pg and the
+    depth-free lithology pgn)."""
     zone, r, tbs = S.ZONE.values, S.R.values.astype(np.float32), S.TBS.values.astype(np.float32)
+    # litho_split: lithology (conglomerate / clean sand / shaly / non-reservoir) from members WITHOUT absolute
+    # depth (time below seabed) or the zone / lateral trends, then the clean-sand mass split into brine / oil /
+    # gas by the production (depth-, fluid- and contact-aware) posterior -> variant *_lf
     trends = {p: Trend(S, p) for p in PROPS}
     T = np.stack([trends[p](zone, r, tbs, S.X.values, S.Y.values) for p in PROPS], 1)
     XG = build_X(SE, zone, r, tbs, T)
+    if gbc_inv:
+        XG = np.hstack([XG, F.astype(np.float32)])
     CTX = np.hstack([np.eye(NZONE)[zone], r[:, None], tbs[:, None] / 1000.0, T]).astype(np.float32)
     y = S.FAC7.values.copy() if y_train is None else np.asarray(y_train, float).copy()
     if merge_shaly:
@@ -356,32 +508,66 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
     wgt = np.where(jifi, 1.0, DERIVED_WEIGHT)
     wn, sw, kt = S.WELL.values, S.SW.values, S.KT.values
     vpvs_med = float(np.exp(np.nanmedian(F[ok, 1])))
-    Zf = np.stack([F[:, 0], ei_log(F, vpvs_med)], 1)
+    Zf = np.stack([F[:, 0], ei_log(F, vpvs_med)] + ([F[:, 2]] if kde_rho else []), 1)
     classes = np.unique(y[ok]).astype(int)
     ci = {c: n for n, c in enumerate(classes)}
     nc = len(classes)
+    Zraw = Zf.copy()
+    dtv = S.TVDSS.values.astype(float)
     if gassmann_w > 0:
-        gi, gc, gd = gassmann_aug(S, F, y)
+        gi, gc, gd = gassmann_aug(S, F, y, keep_cong=keep_cong)
         gi_ok = ok[gi]
         gi, gc, gd = gi[gi_ok], gc[gi_ok], gd[gi_ok]
         Fa = F[gi] + gd
-        Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)], 1)
-        print(f"  gassmann copies: {np.bincount(gc)[[8, 9]]} (brine, oil)", flush=True)
+        Za = np.stack([Fa[:, 0], ei_log(Fa, vpvs_med)] + ([Fa[:, 2]] if kde_rho else []), 1)
+        Zaraw = Za.copy()
+        print(f"  gassmann copies: {np.bincount(gc, minlength=10)[[2, 8, 9]]} (conglomerate, brine, oil)", flush=True)
+        gl = np.where(np.isin(gc, (9, 10)), 8, gc)                         # lithology label of the copies
     FX = np.stack([S.X.values / 1000.0, S.Y.values / 1000.0, S.TVDSS.values / 50.0, zone], 1)
     sand_hc = np.isin(y, HC) | ((y == 2) & (sw < 0.5))
     sand = np.isin(y, SAND)
-    prefix = {"hgb": "fluid", "jit": "fluidJ", "idw": "fluidI", "oa": "fluidOA", "hoa": "fluidHOA"}
+    prefix = {"hgb": "fluid", "jit": "fluidJ", "idw": "fluidI", "oa": "fluidOA", "hoa": "fluidHOA",
+              "jhoa": "fluidJHOA", "j2hoa": "fluidJ2HOA", "ihoa": "fluidIHOA"}
     variants = ["ens3_markov"] + [f"{prefix[md]}_g{g}" for md in fluid_modes for g in fluid_gammas]
+    variants += [f"{prefix[md]}_g{g}_cb{b}" for md in fluid_modes for g in fluid_gammas for b in cong_betas]
+    variants += [f"{prefix[md]}_g{g}_zp{b}" for md in fluid_modes for g in fluid_gammas for b in zp_betas]
+    if litho_split:
+        variants += [f"{prefix[md]}_g{g}_lf" for md in fluid_modes for g in fluid_gammas]
+        variants += [f"{prefix[md]}_g{g}_lf_zp{b}" for md in fluid_modes for g in fluid_gammas for b in zp_betas]
+        # *_lfs: only the conglomerate share of the sand comes from the depth-free lithology; sand vs the other
+        # classes and the brine / oil / gas split stay as in production
+        variants += [f"{prefix[md]}_g{g}_lfs{z}" for md in fluid_modes for g in fluid_gammas
+                     for z in [""] + [f"_zp{b}" for b in zp_betas]]
+        yl = np.where(np.isin(y, (9, 10)), 8.0, y)                       # clean sand = brine + oil + gas
+        lcl = [c for c in classes if c not in (9, 10)]
+        XGn = build_X(SE, zone, r, np.zeros_like(tbs), np.zeros_like(T))
+        if gbc_inv:
+            XGn = np.hstack([XGn, F.astype(np.float32)])
+        CTXn = np.hstack([np.eye(NZONE)[zone], r[:, None]]).astype(np.float32)
     preds = {v: np.full(len(S), np.nan) for v in variants}
     posts = {v: np.full((len(S), nc), np.nan) for v in variants} if return_post else None
     reals = {v: np.full((len(S), n_real), np.nan) for v in variants} if n_real else None
     rng = np.random.default_rng(0)
+    wsig_all = signal_weight(well_signal(SE, wn, kt, signal_win), signal_w) if signal_w else None
+    bw_all = band_weight(S.X.values, S.Y.values, sw_taper) if sw_cong is not None else None
+    if bw_all is not None:
+        print("  SW band weight > 0 at wells: " + ", ".join(f"{w_} {bw_all[wn == w_].max():.2f}" for w_ in np.unique(wn)
+                                                           if bw_all[wn == w_].max() > 0), flush=True)
+    if wsig_all is not None:
+        m_ = ok & jifi
+        print(f"  signal weight at the labelled well cells: mean {np.nanmean(wsig_all[m_]):.2f}, "
+              f"share < 0.5 {np.mean(wsig_all[m_] < 0.5):.2f}", flush=True)
     for w in np.unique(wn[ok & jifi]):
         te = ok & jifi & (wn == w)
         if te.sum() < 20:
             continue
         tr = ok & (wn != w)
         order = np.nonzero(te)[0][np.argsort(kt[te])]
+        if elastic_detrend:
+            sl, d0 = compaction_slope(Zraw, dtv, y, wgt, tr & np.isfinite(Zraw).all(1))
+            Zf = detrend(Zraw, dtv, sl, d0)
+            if gassmann_w > 0:
+                Za = detrend(Zaraw, dtv[gi], sl, d0)
         hgb = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15,
                                              min_samples_leaf=40, l2_regularization=1.0, random_state=0)
         hgb.fit(CTX[tr], y[tr].astype(int), sample_weight=wgt[tr])
@@ -394,6 +580,8 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         zo = zone[order]
         if facies_trend:
             dvar = (tbs.astype(float) if facies_trend == "tbs" else S.TVDSS.values.astype(float))
+            if trend_dvar is not None:              # e.g. time below Ksis (Ji-Fi trend datum)
+                dvar = np.asarray(trend_dvar, float)
             dvar = np.where(np.isfinite(dvar), dvar, np.nanmedian(dvar[tr]))
             coef = {}
             for c in classes:
@@ -430,7 +618,23 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                     ww = np.concatenate([ww, gassmann_w * wgt[gi][ga]])
                 if len(pts) >= 10:
                     L[ez, ci[c]] = gaussian_kde(pts.T, weights=ww)(Zf[order][ez].T) + 1e-12
-        pb = (L ** 0.5) * pc
+        if wsig_all is not None:                  # weak seismic -> zone proportions (Ji-Fi-like prior fallback)
+            pz = np.zeros((NZONE, nc))
+            for zz in range(NZONE):
+                mz = tr & (zone == zz)
+                mz = mz if wgt[mz].sum() > 0 else tr
+                pz[zz] = [wgt[mz & (y == c)].sum() + 1e-3 for c in classes]
+                pz[zz] /= pz[zz].sum()
+            wo = np.nan_to_num(wsig_all[order], nan=1.0)[:, None]
+            pzo = pz[zone[order]]
+            if sw_cong is not None:                # imposed conglomerate prior in the Ji-Fi SW band (basal zone)
+                zb_ = list(C.FRAMEWORK).index("RO330sA_b") + 1
+                pzo = band_mix(pz, band_prior(pz, classes, zb_, sw_cong), zone[order], bw_all[order])
+            pg = wo * pg + (1 - wo) * pzo
+            pc = wo * pc + (1 - wo) * pzo
+            pb = (L ** (0.5 * wo)) * pc
+        else:
+            pb = (L ** 0.5) * pc
         pb /= pb.sum(1, keepdims=True)
         pbar = np.array([wgt[tr & (y == c)].sum() for c in classes]) + 1.0
         pbar /= pbar.sum()
@@ -459,6 +663,42 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
             for a, b in zip(seg[:-1], seg[1:]):
                 reals[v][order[a:b]] = classes[ffbs(psi[a:b], P, n_real, rng)].T
         e = (pg + pb + pc) / 3
+        if litho_split:
+            hn = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15,
+                                                min_samples_leaf=40, l2_regularization=1.0, random_state=0)
+            hn.fit(CTXn[tr], yl[tr].astype(int), sample_weight=wgt[tr])
+            pcn = np.zeros((len(order), nc))
+            pcn[:, [ci[c] for c in hn.classes_]] = hn.predict_proba(CTXn[order])
+            gn = gbc().fit(XGn[tr], yl[tr].astype(int), sample_weight=wgt[tr])
+            pgn = np.zeros((len(order), nc))
+            pgn[:, [ci[c] for c in gn.classes_]] = gn.predict_proba(XGn[order])
+            Ln = np.full((len(order), nc), 1e-12)
+            for zz in np.unique(zo):
+                ez = zo == zz
+                for c in lcl:
+                    m = tr & (zone == zz) & (yl == c)
+                    if m.sum() < 10:
+                        m = tr & (yl == c)
+                    pts, ww = Zf[m], wgt[m]
+                    if gassmann_w > 0:                    # both fluids in every lithology cloud
+                        ga = (gl == c) & (wn[gi] != w) & ((zone[gi] == zz) if (tr & (zone == zz) & (yl == c)).sum() >= 10 else True)
+                        pts = np.vstack([pts, Za[ga]])
+                        ww = np.concatenate([ww, gassmann_w * wgt[gi][ga]])
+                    if len(pts) >= 10:
+                        Ln[ez, ci[c]] = gaussian_kde(pts.T, weights=ww)(Zf[order][ez].T) + 1e-12
+            pbn = (Ln ** 0.5) * pcn
+            pbn[:, [ci[c] for c in classes if c in (9, 10)]] = 0.0
+            pbn /= pbn.sum(1, keepdims=True)
+            eL = (pgn + pbn + pcn) / 3                                    # columns 9, 10 empty, 8 = clean sand
+        cfac = np.ones(len(order))
+        if cong_betas:
+            from sklearn.linear_model import LogisticRegression
+            mz = tr & (zone == cong_zone) & np.isfinite(cong_th)
+            lr = LogisticRegression(C=1.0).fit(cong_th[mz][:, None] / 50.0, (y[mz] == 2).astype(int), sample_weight=wgt[mz])
+            pm = float(np.average(y[mz] == 2, weights=wgt[mz]))
+            bz = (zone[order] == cong_zone) & np.isfinite(cong_th[order])
+            if bz.any():
+                cfac[bz] = np.clip(lr.predict_proba(cong_th[order][bz][:, None] / 50.0)[:, 1] / max(pm, 1e-6), 0.05, 20.0)
         po = markov(e)
         preds["ens3_markov"][order] = classes[po.argmax(1)]
         if n_real:
@@ -489,10 +729,19 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                     pf[okf] = acc / len(JITTER_KM)
                 elif md == "idw":
                     pf[okf] = fluid_idw(FX[ms], sand_hc[ms], wgt[ms], fxo[okf], q)
-                elif md in ("oa", "hoa"):
+                elif md in ("oa", "hoa", "jhoa", "j2hoa", "ihoa"):
                     # O/A contact model where training contacts are near; elsewhere the tree model.
-                    # 'oa': contact replaces the trees; 'hoa': logit average of contact and trees
-                    ph = fm.predict_proba(fxo[okf])[:, 1]
+                    # 'oa': contact replaces the trees; 'hoa': logit average of contact and trees;
+                    # 'jhoa' / 'j2hoa' / 'ihoa': the same with a smooth lateral fluid model instead of the bare trees
+                    # (trees averaged over positions shifted up to 0.4 / 1.0 km, or kernel interpolation of the wells)
+                    if md in ("jhoa", "j2hoa"):
+                        sc = 1.0 if md == "jhoa" else 2.5
+                        ph = np.mean([fm.predict_proba(fxo[okf] + np.array([ox * sc, oy * sc, 0, 0]))[:, 1]
+                                      for ox, oy in JITTER_KM], 0)
+                    elif md == "ihoa":
+                        ph = fluid_idw(FX[ms], sand_hc[ms], wgt[ms], fxo[okf], q)
+                    else:
+                        ph = fm.predict_proba(fxo[okf])[:, 1]
                     pc_, ks = fluid_contact(contacts, w, fxo[okf])
                     near = ks >= OA_MIN_W
                     if md == "oa":
@@ -519,6 +768,88 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
                         sample(e2, v)
                     if return_post:
                         posts[v][order] = po
+                    if litho_split:
+                        sh = e2[:, fl] / e2[:, fl].sum(1, keepdims=True).clip(1e-12)
+                        e4 = eL.copy()
+                        e4[:, fl] = eL[:, [ci[8]]] * sh
+                        e4 /= e4.sum(1, keepdims=True)
+                        po = markov(e4)
+                        v = f"{prefix[md]}_g{g_}_lf"
+                        preds[v][order] = classes[po.argmax(1)]
+                        if return_post:
+                            posts[v][order] = po
+                        sdc = [ci[c] for c in SAND if c in ci]
+                        tot_s = e2[:, sdc].sum(1)
+                        cs = eL[:, ci[2]] / (eL[:, ci[2]] + eL[:, ci[8]]).clip(1e-12)
+                        e6 = e2.copy()
+                        e6[:, ci[2]] = tot_s * cs
+                        e6[:, fl] = (tot_s * (1 - cs))[:, None] * sh
+                        e6 /= e6.sum(1, keepdims=True)
+                        for b_ in [None] + list(zp_betas):
+                            e7 = e6.copy()
+                            if b_ is not None:
+                                for zz, tgt in zone_prior.items():
+                                    mz_ = zone[order] == zz
+                                    if not mz_.any():
+                                        continue
+                                    ptr = np.array([wgt[tr & (zone == zz) & (y == c)].sum() for c in classes]) + 1e-3
+                                    ptr /= ptr.sum()
+                                    tv = np.array([max(tgt.get(int(c), 0.0), 0.01) for c in classes])
+                                    tv /= tv.sum()
+                                    e7[mz_] *= (tv / ptr)[None] ** b_
+                                e7 /= e7.sum(1, keepdims=True)
+                            po = markov(e7)
+                            v = f"{prefix[md]}_g{g_}_lfs" + ("" if b_ is None else f"_zp{b_}")
+                            preds[v][order] = classes[po.argmax(1)]
+                            if return_post:
+                                posts[v][order] = po
+                        for b_ in zp_betas:                           # + the RO200 zone prior (production)
+                            e5 = e4.copy()
+                            for zz, tgt in zone_prior.items():
+                                mz_ = zone[order] == zz
+                                if not mz_.any():
+                                    continue
+                                ptr = np.array([wgt[tr & (zone == zz) & (y == c)].sum() for c in classes]) + 1e-3
+                                ptr /= ptr.sum()
+                                tv = np.array([max(tgt.get(int(c), 0.0), 0.01) for c in classes])
+                                tv /= tv.sum()
+                                e5[mz_] *= (tv / ptr)[None] ** b_
+                            e5 /= e5.sum(1, keepdims=True)
+                            po = markov(e5)
+                            v = f"{prefix[md]}_g{g_}_lf_zp{b_}"
+                            preds[v][order] = classes[po.argmax(1)]
+                            if return_post:
+                                posts[v][order] = po
+                    for b_ in zp_betas:
+                        # fixed facies proportions per zone (Ji-Fi style): evidence x (target / training
+                        # proportion of the zone) ** beta in the cells of that zone
+                        e3 = e2.copy()
+                        for zz, tgt in zone_prior.items():
+                            mz_ = zone[order] == zz
+                            if not mz_.any():
+                                continue
+                            ptr = np.array([wgt[tr & (zone == zz) & (y == c)].sum() for c in classes]) + 1e-3
+                            ptr /= ptr.sum()
+                            tv = np.array([max(tgt.get(int(c), 0.0), 0.01) for c in classes])
+                            tv /= tv.sum()
+                            e3[mz_] *= (tv / ptr)[None] ** b_
+                        e3 /= e3.sum(1, keepdims=True)
+                        po = markov(e3)
+                        v = f"{prefix[md]}_g{g_}_zp{b_}"
+                        preds[v][order] = classes[po.argmax(1)]
+                        if return_post:
+                            posts[v][order] = po
+                    for b_ in cong_betas:
+                        # conglomerate prior in the basal zone: (p(cong | zone thickness) / mean p) ** beta,
+                        # p calibrated on the training wells only (logistic in thickness)
+                        e3 = e2.copy()
+                        e3[:, ci[2]] *= cfac ** b_
+                        e3 /= e3.sum(1, keepdims=True)
+                        po = markov(e3)
+                        v = f"{prefix[md]}_g{g_}_cb{b_}"
+                        preds[v][order] = classes[po.argmax(1)]
+                        if return_post:
+                            posts[v][order] = po
         print(f"  {w} done", flush=True)
 
     res = {}
@@ -531,6 +862,27 @@ def run(S, F, SE, tag, gassmann_w=0.0, fluid_gammas=(), merge_shaly=False, extra
         d["well_median"] = round(float(perwell.median()), 3)
         d["wells"] = {k: round(float(x), 3) for k, x in perwell.items()}
         d["confusion"] = confusion4(p4, y4)
+        # FAC7 (Ji-Fi template codes) scores of the same predictions
+        p7, y7 = pred[m].astype(int), y[m].astype(int)
+        cl7 = sorted(C.FACIES7)
+        rec7 = {int(c): round(float((p7[y7 == c] == c).mean()), 3) for c in cl7 if (y7 == c).any()}
+        d["acc7"], d["bal7"], d["recall7"] = (round(float((p7 == y7).mean()), 4),
+                                              round(float(np.mean(list(rec7.values()))), 4), rec7)
+        pw7 = pd.Series(p7 == y7).groupby(wn[m]).mean()
+        d["well_median7"], d["wells7"] = round(float(pw7.median()), 3), {k: round(float(x), 3) for k, x in pw7.items()}
+        ok7 = np.isin(p7, cl7) & np.isin(y7, cl7)
+        iy, ip = np.searchsorted(cl7, y7[ok7]), np.searchsorted(cl7, p7[ok7])
+        d["confusion7"] = {"classes": cl7, "counts": np.bincount(iy * len(cl7) + ip, minlength=len(cl7) ** 2)
+                           .reshape(len(cl7), len(cl7)).tolist()}
+        print(f"{'':34s} FAC7 {d['acc7']:.3f} bal {d['bal7']:.3f} well-median {d['well_median7']:.3f} recall {rec7}", flush=True)
+        thin, yy4 = thin_sand_mask(S, y)
+        mm = np.nonzero(m)[0]
+        th, sd = thin[mm] & (y4 >= 1), (y4 >= 1)
+        d["thin_sand_cells"] = int(th.sum())
+        d["thin_as_sand"] = round(float((p4[th] >= 1).mean()), 3) if th.any() else None
+        d["thick_as_sand"] = round(float((p4[sd & ~thin[mm]] >= 1).mean()), 3)
+        print(f"{'':34s} areia fina (<= 2 células, n={int(th.sum())}) prevista como areia {d['thin_as_sand']}; "
+              f"areia espessa {d['thick_as_sand']}", flush=True)
         if extra_scores:
             # 3 classes (shaly -> non-reservoir)
             p3, y3 = np.where(p4 == 1, 0, p4), np.where(y4 == 1, 0, y4)
@@ -708,6 +1060,20 @@ def main():
         return
     if "real" in args:                         # 5. realizations (FFBS) instead of the most probable class
         save(run(S, F, SE, "real", fluid_gammas=(3.0,), n_real=30))
+        return
+    if "thin" in args:                         # thin-sand detection: seismic attributes and 2012 stacks
+        import os
+        from pathlib import Path
+        from faciesgan_export.s11_facies_ensemble import OA_WELLS
+        kw = dict(fluid_gammas=(3.0,), fluid_modes=("hoa",), contacts=oa_contacts(OA_WELLS))
+        S1, F1, SE1, SA = load(attrs=True)
+        save(run(S1, F1, SE1, "thin_base", **kw))
+        save(run(S1, F1, np.hstack([SE1, SA]), "thin_attrs", **kw))
+        d12 = Path(os.environ.get("FACIESGAN_SEIS2012_DIR", r"E:\Roncador_FaciesGAN_petrelgrid\exp_q2012"))
+        if (d12 / "seis_near.npy").exists():
+            S2, F2, SE12, SA12 = load(seis_dir=d12, attrs=True)
+            save(run(S1, F1, np.hstack([SE1, SE12]), "thin_2005+2012", **kw))
+            save(run(S1, F1, np.hstack([SE1, SA, SE12, SA12]), "thin_2005+2012+attrs", **kw))
         return
     if "ftrend" in args:                       # per-facies depth trends in the Bayesian member (Ji-Fi style)
         from faciesgan_export.s11_facies_ensemble import OA_WELLS

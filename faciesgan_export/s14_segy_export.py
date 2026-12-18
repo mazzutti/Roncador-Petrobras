@@ -364,6 +364,10 @@ SURVEY (created by the first SEG-Y import; all files share it)
    interpreted/      all horizons of the source used (standard: Petrel folder Horizontes_Interpretation_LTrace;
                      legacy runs: KPSDM-14 .nhz of horizontes_legado_kpsdm14/), only where interpreted
    framework_filled/ the 8 horizons used to build the cubes (partial ones filled between the full ones)
+5. FACIES PROPORTION MAPS (s18) - maps/proportion/
+   Import as surface > file type 'IRAP classic grid (ASCII)': irap/<zone>__<facies>_mean.irap, proportion 0-1 of
+   each FAC7 facies per framework zone (and Ksis-Macae), mean of stochastic realisations of the s11 posterior
+   (Ji-Fi 'Proportion' maps); details in maps/proportion/README.txt
 """
     (C.OUT / "PETREL_IMPORT.txt").write_text(guide, encoding="utf-8")
     print(guide)

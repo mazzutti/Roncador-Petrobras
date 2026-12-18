@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Inversão de Roncador – Bloco Alto · Metodologia e Resultados</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,400;0,14..32,500;0,14..32,600;0,14..32,700;1,14..32,400&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reset.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.css">
+<style>
+:root{
+  --green:#8cc63f; --green-d:#5f8f22; --green-soft:#f3f8ec; --green-line:#d5e8bd;
+  --navy:#1f3a5a; --ink:#1c2329; --muted:#5b6770; --line:#dfe5e8; --panel:#f6f8f9;
+  --hc:#e6194b; --water:#4363d8; --nr:#4d4d4d; --sh:#c9b000;
+  --sans:"Inter",Arial,Helvetica,sans-serif; --head:"Plus Jakarta Sans","Inter",Arial,sans-serif; --mono:"JetBrains Mono",Consolas,monospace;
+}
+html,body{background:#fff}
+.reveal{font-family:var(--sans);color:var(--ink);font-size:20px;line-height:1.45;font-feature-settings:"tnum" 1,"cv11" 1;letter-spacing:-.005em}
+.reveal .slides{text-align:left}
+.reveal .slides>section{padding:0;height:720px}
+.reveal .controls{color:var(--green-d)}
+.reveal .progress{color:var(--green)}
+.page{position:absolute;inset:0;width:1280px;height:720px;overflow:hidden;background:#fff}
+b,strong{font-weight:600}
+
+/* ---- L3C rail ---- */
+.rail{position:absolute;left:0;top:0;width:96px;height:720px}
+.rail .g1{position:absolute;left:0;top:0;width:96px;height:52px;background:var(--green)}
+.rail .w{position:absolute;left:0;top:52px;width:96px;height:218px;background:#fff;border-right:1px solid var(--line)}
+.rail .w span{position:absolute;left:48px;top:109px;transform:translate(-50%,-50%) rotate(-90deg);white-space:nowrap;
+  font-family:"Times New Roman",Times,serif;color:#4a4a4a;font-size:12.5px;line-height:1.1;text-align:center}
+.rail .w b{font-weight:400;font-size:20px;margin-right:6px;vertical-align:middle;color:#5a5a5a}
+.rail .g2{position:absolute;left:0;top:270px;width:96px;height:450px;background:var(--green)}
+.rail .num{position:absolute;left:0;bottom:20px;width:96px;text-align:center;color:#fff;font-weight:600;font-size:16px}
+.foot{position:absolute;left:150px;right:200px;bottom:16px;display:flex;font-size:11.5px;color:#8a959c;letter-spacing:.02em}
+
+/* ---- header ---- */
+.hd{position:absolute;left:150px;right:48px;top:34px}
+.kick{font-size:13px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--green-d)}
+.kick i{font-style:normal;color:#9aa6ad;font-weight:500;letter-spacing:.08em}
+.kick i.fa-solid{font-weight:900;color:var(--green-d);letter-spacing:0;margin-right:5px}
+.hd h1{margin:4px 0 0;font-family:var(--head);font-size:35px;line-height:1.15;font-weight:700;color:var(--navy);letter-spacing:-.012em}
+.hd:after{content:"";display:block;width:56px;height:3px;background:var(--green);margin-top:12px}
+
+/* ---- content area ---- */
+.ct{position:absolute;left:150px;right:48px;top:138px;bottom:44px}
+.row{display:flex;gap:28px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.grow{flex:1}
+
+ul.b{margin:0;padding:0;list-style:none}
+ul.b>li{position:relative;padding-left:20px;margin:0 0 9px}
+ul.b>li:before{content:"";position:absolute;left:2px;top:.55em;width:7px;height:7px;background:var(--green);border-radius:1px}
+ul.b ul{margin:6px 0 0;padding:0;list-style:none}
+ul.b ul li{position:relative;padding-left:16px;margin:0 0 4px;font-size:.9em;color:#33404a}
+ul.b ul li:before{content:"–";position:absolute;left:0;color:var(--green-d)}
+.lead{font-size:21px;color:#33404a;margin:0}
+.small{font-size:16px}
+.note{font-size:13.5px;color:var(--muted)}
+code{font-family:var(--mono);font-size:.84em;background:#eef2f4;padding:1px 5px;border-radius:3px;color:#2c3e4c}
+
+/* figures */
+figure{margin:0;display:flex;flex-direction:column;min-width:0}
+figure .im{border:1px solid var(--line);border-radius:4px;background:#fff;padding:4px;display:flex;align-items:center;justify-content:center}
+figure img{display:block;max-width:100%;max-height:100%;object-fit:contain}
+figcaption{font-size:13px;color:var(--muted);line-height:1.35;margin-top:6px}
+figcaption b{color:var(--ink)}
+
+/* tables */
+table.t{border-collapse:collapse;width:100%;font-size:15px;line-height:1.35}
+table.t th{text-align:left;font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding:8px 12px;border-bottom:2px solid var(--green)}
+table.t td{padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+table.t td:first-child{font-weight:600;color:var(--navy);white-space:nowrap}
+table.t tr:nth-child(even) td{background:#fafbfb}
+
+/* tiles */
+.kpis{display:flex;gap:12px}
+.kpi{flex:1;background:var(--green-soft);border-left:4px solid var(--green);padding:10px 12px;border-radius:0 4px 4px 0}
+.kpi b{display:block;font-family:var(--head);font-weight:700;font-size:30px;line-height:1.05;color:var(--navy);font-weight:600;letter-spacing:-.01em}
+.kpi span{display:block;font-size:12.5px;color:var(--muted);line-height:1.3;margin-top:4px}
+.kpis.v{flex-direction:column}
+
+/* cards */
+.cards{display:grid;gap:14px}
+.card{border:1px solid var(--line);border-radius:6px;padding:14px 16px;background:#fff}
+.card h3{margin:0 0 6px;font-family:var(--head);font-size:17px;font-weight:600;color:var(--navy);display:flex;align-items:center;gap:9px}
+.card h3 i{font-style:normal;flex:none;width:24px;height:24px;border-radius:50%;background:var(--green);color:#fff;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.card p{margin:0;font-size:15px;color:#33404a;line-height:1.4}
+.s2 .card{padding:20px 22px}.s2 .card h3{font-size:21px}.s2 .card p{font-size:18px}
+.s14 .card{padding:20px 22px}.s14 .card h3{font-size:19px}.s14 .card p{font-size:17px;line-height:1.45}
+.card.soft{background:var(--panel);border-color:transparent}
+
+/* process cards (slide 4) */
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;height:100%}
+.fc{border:1px solid var(--line);border-top:4px solid var(--c);border-radius:6px;padding:14px;display:flex;flex-direction:column;font-size:15px;line-height:1.35}
+.fc h3{font-family:var(--head);display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:17px;font-weight:600;line-height:1.2;color:var(--ink)}
+.fc h3 i{font-style:normal;flex:none;width:24px;height:24px;border-radius:50%;background:var(--c);color:#fff;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.fc .it{border-left:2px solid #d3dbe0;padding-left:9px;margin:0 0 14px}
+.fc .it b{display:block;color:var(--ink)}
+.fc .it span{color:var(--muted)}
+.fc .tag{display:inline-block;font-family:var(--mono);font-size:11px;background:#eef2f4;color:#46586a;padding:0 5px;border-radius:3px;margin-bottom:2px}
+.fc .ft{margin-top:auto;border-top:1px dashed var(--line);padding-top:8px;font-weight:600;color:var(--c)}
+
+/* chain (slide 7) */
+.chain{display:flex;gap:16px}
+.chain div{flex:1;position:relative;background:var(--green-soft);border:1px solid var(--green-line);border-radius:4px;padding:12px;font-size:14.5px;line-height:1.3;color:#33404a}
+.chain div b{font-family:var(--head);display:block;color:var(--navy);font-size:14.5px;margin-bottom:2px}
+.chain div:after{content:"";position:absolute;right:-13px;top:50%;transform:translateY(-50%);border:6px solid transparent;border-left:8px solid var(--green-d)}
+.chain div:last-child:after{display:none}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:baseline;margin:0 3px 0 8px}
+a.lnk{color:var(--navy);text-decoration:underline;text-decoration-color:var(--green);text-underline-offset:2px}
+
+/* cover */
+.cover .logos{position:absolute;left:140px;right:40px;top:16px;height:112px;display:flex;align-items:center;justify-content:space-between}
+.cover .logos .l3c{height:104px}
+.cover .logos .inst{display:flex;align-items:center;gap:28px}
+.cover .logos .ufsc{height:86px}.cover .logos .br{height:90px}
+.cover .strip{position:absolute;left:96px;top:138px;width:1184px;height:250px;object-fit:cover;object-position:center 42%}
+.cover .ttl{position:absolute;left:150px;top:414px;right:48px}
+.cover .ttl h1{margin:0;font-family:var(--head);font-size:48px;line-height:1.1;font-weight:800;color:var(--navy);letter-spacing:-.025em}
+.cover .ttl h2{margin:8px 0 0;font-size:24px;font-weight:400;color:#33404a}
+.cover .ttl p{margin:10px 0 0;font-size:14px;color:var(--muted);letter-spacing:.04em}
+.cover .ttl:before{content:"";display:block;width:56px;height:3px;background:var(--green);margin-bottom:14px}
+.cover .photos{position:absolute;left:150px;right:48px;bottom:36px;height:120px;display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.cover .photos img{width:100%;height:100%;object-fit:cover;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="reveal"><div class="slides">
+
+<!-- 1 · capa -->
+<section data-n="1"><div class="page cover">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="logos">
+    <img class="l3c" src="apresentacao/l3c_banner.jpg" alt="L3C – Laboratório de Conexionismo e Ciências Cognitivas">
+    <div class="inst"><img class="ufsc" src="apresentacao/ufsc.jpg" alt="UFSC"><img class="br" src="apresentacao/petrobras.jpg" alt="Petrobras"></div>
+  </div>
+  <img class="strip" src="apresentacao/capa_faixa.jpg" alt="">
+  <div class="ttl">
+    <h1>Inversão de Roncador – Bloco Alto</h1>
+    <h2>Metodologia e Resultados · modelo de fácies Ksis–Macaé</h2>
+    <p>L3C / UFSC · Petrobras</p>
+  </div>
+  <div class="photos">
+    <img src="apresentacao/capa_sismica.jpg" alt="Esquema de aquisição sísmica marítima">
+    <img src="apresentacao/capa_interprete.jpg" alt="Intérprete em estação de trabalho">
+    <img src="apresentacao/capa_3d.jpg" alt="Superfície 3D do reservatório">
+    <img src="apresentacao/capa_plataforma.jpg" alt="Plataforma de produção" style="object-position:50% 45%">
+  </div>
+</div></section>
+
+<!-- 2 · visão geral -->
+<section data-n="2"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-gears"></i> Metodologia</div><h1>Visão geral</h1></div>
+  <div class="ct"><div class="row" style="height:100%;align-items:center">
+    <div class="col" style="flex:0 0 580px">
+      <ul class="b" style="font-size:23px;line-height:1.45">
+        <li>O objetivo é ter um modelo 3D do reservatório de Roncador com propriedades elásticas e petrofísicas (VP, VS, ρ, φ, Sw, Vsh) e um cubo de fácies FAC7, com as 7 classes do template Ji-Fi do projeto.</li>
+        <li>As fácies serão usadas no treinamento e na simulação com a FaciesGAN; os cubos também são exportados para o Petrel, na mesma grade e orientação do projeto.</li>
+        <li>A ideia central é combinar três fontes de informação, cada uma com seu ponto forte.</li>
+      </ul>
+    </div>
+    <div class="col grow">
+      <div class="cards s2" style="grid-template-columns:1fr;gap:18px">
+        <div class="card"><h3><i class="fa-solid fa-oil-well"></i>Poços</h3><p>Dão a verdade vertical em alta resolução: perfis e fácies Ji-Fi.</p></div>
+        <div class="card"><h3><i class="fa-solid fa-layer-group"></i>Horizontes</h3><p>Só a pasta LTrace do Petrel; dão o arcabouço estrutural e estratigráfico.</p></div>
+        <div class="card"><h3><i class="fa-solid fa-wave-square"></i>Sísmica de 2005</h3><p>Stacks AVA por ângulo e a inversão elástica; dão a variação lateral entre os poços.</p></div>
+      </div>
+    </div>
+  </div></div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 3 · dados de entrada -->
+<section data-n="3"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-gears"></i> Metodologia</div><h1>Dados de entrada</h1></div>
+  <div class="ct">
+    <table class="t">
+      <tr><th style="width:150px">Dado</th><th>Origem</th><th style="width:330px">Uso</th></tr>
+      <tr><td>Perfis de poços</td><td><code>wells_jifi/*.las</code> (exportação do Petrel, com fácies Ji-Fi) e poços RokDoc (<code>pocos_rokdoc_novos</code>)</td><td>VP, VS, RHO, porosidade, saturação, argilosidade e fácies Ji-Fi</td></tr>
+      <tr><td>Trajetórias</td><td>Conjuntos de posição RokDoc; <code>marcadores/</code></td><td>Posição (X, Y, TVDSS) das amostras; controle da relação tempo-profundidade</td></tr>
+      <tr><td>Tempo-prof.</td><td>Tabelas de amarração OpenWorks KPSDM-14; checkshots</td><td>Converter a profundidade medida (MD) dos perfis para TWT</td></tr>
+      <tr><td>Horizontes</td><td>Pasta <code>Horizontes_Interpretation_LTrace</code> do Petrel, em CPS-3: FDM, MAzul, Ksis, RO300_t, RO330sA_t, RO330sA_b, RO300_b, Macaé. O FDM exportado cobre ~22 % da grade e foi completado com o FDM antigo (−1,9 ms).</td><td>Arcabouço com 7 horizontes (FDM → Macaé, 8 zonas); fácies modeladas entre Ksis e Macaé</td></tr>
+      <tr><td>Sísmica</td><td>AVA_BF001B de 2005: 0–9°, 9–18°, 18–27°, 27–36°; 2800–4500 ms a 4 ms; atrasada +9 ms em relação aos horizontes. Vintage confirmado por teste de mapas 4D.</td><td>9–18°, 18–27°, 27–36°: atributos dos classificadores. Os quatro: entrada da inversão AVO</td></tr>
+      <tr><td>Grade</td><td>Projeto Petrel <code>roncador_04-26-resampled_Tiago.ptd</code></td><td>Inlines, crosslines, cantos e janela de tempo</td></tr>
+    </table>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 4 · fluxo -->
+<section data-n="4"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-gears"></i> Metodologia</div><h1>Fluxo de processo</h1></div>
+  <div class="ct">
+    <div class="flow">
+      <div class="fc" style="--c:#4a5a66"><h3><i class="fa-solid fa-database"></i>Dados de entrada</h3>
+        <div class="it"><b>Perfis de 46 poços</b><span>LAS com fácies (Petrel) e RokDoc</span></div>
+        <div class="it"><b>Horizontes LTrace</b><span>arcabouço de FDM a Macaé (7 horizontes)</span></div>
+        <div class="it"><b>Sísmica 2005</b><span>AVA BF001B, 4 faixas de ângulo</span></div>
+        <div class="it"><b>Tempo-profundidade</b><span>amarrações e checkshots</span></div>
+        <div class="ft">Grade e janela do projeto Petrel</div></div>
+      <div class="fc" style="--c:#3d7a8c"><h3><i class="fa-solid fa-sliders"></i>Preparação</h3>
+        <div class="it"><span class="tag">s01</span><b>Base de poços</b><span>MD → X, Y, TVDSS, TWT; fácies derivadas</span></div>
+        <div class="it"><span class="tag">s02</span><b>Cubos sísmicos</b><span>na grade 651 × 1011, 4 ms</span></div>
+        <div class="it"><span class="tag">s02b</span><b>Amarração</b><span>sintético × sísmica por poço</span></div>
+        <div class="ft">29 poços dentro da grade</div></div>
+      <div class="fc" style="--c:#2c5c6e"><h3><i class="fa-solid fa-layer-group"></i>Modelagem em tempo</h3>
+        <div class="it"><span class="tag">s03</span><b>Arcabouço + propriedades</b><span>8 zonas; tendência + sísmica + poços</span></div>
+        <div class="it"><span class="tag">s09 · s10</span><b>Inversão AVO</b><span>AI, Vp/Vs, ρ; correlação 0,79 / 0,88 / 0,73</span></div>
+        <div class="ft">VP, VS, ρ, φ, Sw, Vsh + inversão</div></div>
+      <div class="fc" style="--c:#a33a55"><h3><i class="fa-solid fa-cubes"></i>Fácies</h3>
+        <div class="it"><span class="tag">s11</span><b>Ensemble de 3 membros</b><span>sísmico (+ inversão) · bayesiano · contexto</span></div>
+        <div class="it"><b>Priors geológicos</b><span>volta ao prior sem sinal; conglomerado na faixa SW; Ji-Fi no RO200</span></div>
+        <div class="it"><b>Fluido + contatos O/A</b><span>separa água e HC pela posição</span></div>
+        <div class="it"><b>Cadeia de Markov</b><span>continuidade vertical</span></div>
+        <div class="ft">óleo 15,7 % · gás 2,7 % entre Ksis e Macaé</div></div>
+      <div class="fc" style="--c:#24406b"><h3><i class="fa-solid fa-file-export"></i>Profundidade e entrega</h3>
+        <div class="it"><span class="tag">s04</span><b>Conversão para profundidade</b><span>ajustada aos checkshots, 5 m</span></div>
+        <div class="it"><span class="tag">s07</span><b>QC nos poços</b><span>mediana FAC7 0,88</span></div>
+        <div class="it"><span class="tag">s14</span><b>SEG-Y e horizontes</b><span>tempo e profundidade, grade do Petrel</span></div>
+        <div class="ft">Petrel · treino e simulação</div></div>
+    </div>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 5 · arcabouço e modelagem inicial -->
+<section data-n="5"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-gears"></i> Metodologia <i>· principais etapas</i></div><h1>Arcabouço estrutural e modelagem inicial</h1></div>
+  <div class="ct" style="display:flex;flex-direction:column;gap:16px">
+    <div class="cards" style="grid-template-columns:repeat(3,1fr)">
+      <div class="card soft"><h3><i class="fa-solid fa-chart-line"></i>Tendência</h3><p>Tabela por (zona, r) a partir de todos os poços, mais um resíduo lateral por zona interpolado por inverso da distância.</p></div>
+      <div class="card soft"><h3><i class="fa-solid fa-wave-square"></i>Detalhe sísmico</h3><p>Um HistGradientBoosting usa janelas verticais dos stacks para prever o resíduo em relação à tendência.</p></div>
+      <div class="card soft"><h3><i class="fa-solid fa-location-crosshairs"></i>Condicionamento aos poços</h3><p>Resíduos espalhados ao longo da estratigrafia com um núcleo gaussiano; as células dos poços recebem o valor medido.</p></div>
+    </div>
+    <div class="row" style="flex:1;min-height:0">
+      <figure class="grow"><div class="im" style="height:318px"><img src="figs/arcabouco.png" alt="Arcabouço com 7 horizontes e coordenada relativa r na inline 2207"></div>
+        <figcaption>Os 7 horizontes dividem o volume em 8 zonas (inline 2207); a coordenada relativa <i>r</i> torna equivalentes as amostras de mesma posição estratigráfica.</figcaption></figure>
+      <figure class="grow"><div class="im" style="height:318px"><img src="figs/camadas_modelagem.png" alt="Modelagem de VP em três camadas no poço RO_047"></div>
+        <figcaption>As três camadas no poço RO_047 (VP): tendência, detalhe (sísmica + condicionamento) e resultado.</figcaption></figure>
+    </div>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 6 · inversão -->
+<section data-n="6"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-gears"></i> Metodologia <i>· principais etapas</i></div><h1>Inversão sísmica elástica</h1></div>
+  <div class="ct">
+    <p class="lead" style="margin-bottom:14px">Inversão AVO simultânea bayesiana linearizada (Buland &amp; Omre, 2003).</p>
+    <div class="row">
+      <div class="col" style="flex:0 0 760px">
+        <figure><div class="im" style="height:300px"><img src="figs/inversao.png" alt="Wavelets estimadas e AI × Vp/Vs por fácies"></div>
+          <figcaption>Esquerda: wavelets estimadas nos poços, uma por stack. Direita: AI × Vp/Vs nos perfis — Vp/Vs baixo marca o HC; água e não-reservatório se sobrepõem.</figcaption></figure>
+        <ul class="b small" style="columns:2;column-gap:28px;margin-top:6px">
+          <li><b>Reflexão:</b> Aki-Richards para m = [ln VP, ln VS, ln ρ].</li>
+          <li><b>Wavelets:</b> uma por stack, por mínimos quadrados nos poços.</li>
+          <li><b>Ruído:</b> resíduo do ajuste da wavelet.</li>
+          <li><b>Covariância a priori:</b> resíduos de alta frequência dos perfis.</li>
+        </ul>
+      </div>
+      <div class="kpis v grow">
+        <div class="kpi"><b>0,79</b><span>correlação mediana com os perfis · AI</span></div>
+        <div class="kpi"><b>0,88</b><span>correlação mediana · Vp/Vs</span></div>
+        <div class="kpi"><b>0,73</b><span>correlação mediana · ρ</span></div>
+        <div class="kpi"><b>1,3–1,4</b><span>S/N das wavelets · pico em ~12 Hz</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 7 · ensemble -->
+<section data-n="7"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-gears"></i> Metodologia <i>· principais etapas</i></div><h1>Geração de fácies por ensemble</h1></div>
+  <div class="ct" style="display:flex;flex-direction:column;gap:16px">
+    <p class="lead" style="font-size:20px">Em cada célula entre Ksis e Macaé, três classificadores independentes dão a probabilidade de cada uma das 7 fácies FAC7. Onde a sísmica é fraca, eles voltam às proporções da zona; a média é ajustada por um modelo de fluido, e uma cadeia de Markov impõe continuidade vertical.</p>
+    <table class="t" style="font-size:16.5px">
+      <tr><th style="width:170px">Membro</th><th>O que usa</th><th style="width:230px">Ponto forte</th><th style="width:230px">Ponto fraco</th></tr>
+      <tr><td>1 · Sísmico <span style="font-weight:400;color:var(--muted)">pg</span></td><td>Janelas verticais dos stacks 9–18°, 18–27°, 27–36°, zona, <i>r</i>, tendências e AI, Vp/Vs, ρ invertidos</td><td>Acerta bem o HC</td><td>Reconhece mal a areia com água</td></tr>
+      <tr><td>2 · Bayesiano <span style="font-weight:400;color:var(--muted)">pb</span></td><td>Impedâncias invertidas AI e EI30, por zona</td><td>Separa fluido pela física (Vp/Vs baixo = HC)</td><td>Depende da qualidade da inversão (S/N ≈ 1)</td></tr>
+      <tr><td>3 · Contexto <span style="font-weight:400;color:var(--muted)">pc</span></td><td>Só estratigrafia: zona, <i>r</i>, tempo abaixo do fundo do mar, tendências</td><td>Sabe onde cada fácies costuma ocorrer</td><td>Não vê a variação lateral da sísmica</td></tr>
+    </table>
+    <div class="chain">
+      <div><b>3 membros</b>média das probabilidades</div>
+      <div><b>Volta ao prior</b>onde o sinal sísmico é fraco; conglomerado 0,50 na faixa SW</div>
+      <div><b>Fluido</b>X, Y, TVDSS, zona + contatos O/A de 6 poços</div>
+      <div><b>Markov</b>forward-backward na vertical</div>
+      <div><b>Pós-processamento</b>RO200 com proporções Ji-Fi; regras fora de Ksis–Macaé</div>
+    </div>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 8 · visualizador 3D -->
+<section data-n="8"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-chart-column"></i> Resultados</div><h1>Visualizador 3D no browser</h1></div>
+  <div class="ct" style="display:flex;flex-direction:column;gap:12px">
+    <p class="lead">Os resultados podem ser explorados de forma rápida e interativa num visualizador 3D, uma página html que abre em qualquer browser.</p>
+    <figure><div class="im" style="height:410px"><img src="apresentacao/viewer_3d.png" alt="Visualizador 3D: probabilidade e espessura de areia conglomerática sobre o topo do intervalo, com os poços"></div>
+      <figcaption>Espessura líquida de areia conglomerática (FAC7) entre Ksis e Macaé, drapeada sobre o topo do intervalo, com as trajetórias e as fácies dos poços. Planos de fácies, probabilidades, NTG e propriedades são escolhidos no painel lateral · <a class="lnk" href="https://mazzutti.github.io/Roncador-Petrobras/facies_3d.html" target="_blank">mazzutti.github.io/Roncador-Petrobras/facies_3d.html</a></figcaption></figure>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 9 · areia conglomerática -->
+<section data-n="9"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-chart-column"></i> Resultados</div><h1>Espessura líquida de areia conglomerática</h1></div>
+  <div class="ct" style="display:flex;flex-direction:column;gap:14px">
+    <figure><div class="im" style="height:392px"><img src="apresentacao/viewer_ntg_mapa.png" alt="Mapa de espessura líquida de areia conglomerática entre Ksis e Macaé, com os poços"></div></figure>
+    <div class="row">
+      <div class="kpis" style="flex:0 0 360px">
+        <div class="kpi"><b>7,9 ms</b><span>média do mapa</span></div>
+        <div class="kpi"><b>71 %</b><span>conglomerado na zona basal da faixa SW</span></div>
+      </div>
+      <ul class="b small grow" style="columns:2;column-gap:28px">
+        <li>NTG × espessura do intervalo Ksis–Macaé, a partir do cubo FAC7. Nos 27 poços, 11,1 ms (mapa − poço: +3,1 ms).</li>
+        <li>Corredor N–S perto de RO_45D / RO_004, com até ~90 ms.</li>
+        <li>Faixa SW: sísmica fraca (w ≈ 0,2); o prior de conglomerado 0,50 reproduz a faixa do mapa Ji-Fi.</li>
+        <li class="note" style="font-size:14px">Premissa geológica (a mesma do Ji-Fi): nenhum poço cego testa a faixa SW.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 10 · seção -->
+<section data-n="10"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-chart-column"></i> Resultados</div><h1>Sísmica, propriedades e fácies na mesma seção</h1></div>
+  <div class="ct"><div class="row" style="height:100%">
+    <figure style="flex:0 0 680px"><div class="im" style="height:470px"><img src="apresentacao/secao_inline7.png" alt="Inline central em profundidade: sísmica, VP modelado e fácies FAC7"></div>
+      <figcaption>Inline central (2207) em profundidade: sísmica (full stack), VP modelado e fácies FAC7.</figcaption></figure>
+    <div class="col grow" style="gap:14px">
+      <ul class="b small" style="font-size:17px">
+        <li><b>Gás</b> no alto da estrutura (~2800–2900 m TVDSS), sobre o <b>óleo</b>, que é contínuo ao longo de toda a seção.</li>
+        <li><b>Areia conglomerática</b> na base do pacote, a oeste do alto (crosslines ~5000–5450).</li>
+        <li><b>Arenito com água (brine)</b> na base a leste, abaixo dos contatos, aprofundando para leste.</li>
+        <li>Não-reservatório superior (UNR) acima e inferior (LNR) abaixo do pacote.</li>
+        <li>VP modelado segue as camadas do arcabouço e a sísmica.</li>
+      </ul>
+      <p class="note" style="line-height:1.6"><span class="sw" style="background:#c0309c"></span>conglomerática<span class="sw" style="background:#9c6b1e"></span>argiloso<span class="sw" style="background:#f8f860;outline:1px solid #d8d850"></span>água (brine)<span class="sw" style="background:#388838"></span>óleo<span class="sw" style="background:#f80000"></span>gás<span class="sw" style="background:#404040"></span>LNR<span class="sw" style="background:#8c8c8c"></span>UNR</p>
+    </div>
+  </div></div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 11 · seção pelos poços -->
+<section data-n="11"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-route"></i> Resultados <i>· visualizador</i></div><h1>Seção pelos poços</h1></div>
+  <div class="ct" style="display:flex;flex-direction:column;gap:10px">
+    <figure><div class="im" style="height:346px"><img src="apresentacao/secao_pocos.png" alt="Seção do cubo FAC7 por 7 poços, de oeste para leste, em TWT, com os horizontes do arcabouço"></div>
+      <figcaption>Cubo FAC7 ao longo de um caminho por 7 poços com fácies petrofísica (RO_31A → RO_06A, 11,5 km, TWT), com os horizontes do arcabouço e a coluna de fácies de cada poço. <span class="sw" style="background:#c0309c"></span>conglomerática<span class="sw" style="background:#9c6b1e"></span>argiloso<span class="sw" style="background:#f8f860;outline:1px solid #d8d850"></span>água (brine)<span class="sw" style="background:#388838"></span>óleo<span class="sw" style="background:#f80000"></span>gás<span class="sw" style="background:#404040"></span>LNR<span class="sw" style="background:#8c8c8c"></span>UNR<span class="sw" style="background:#ece6d6;outline:1px solid #d8d0bb"></span>fora de Ksis–Macaé</figcaption></figure>
+    <ul class="b small" style="columns:2;column-gap:32px;font-size:14.5px;line-height:1.38;margin-top:2px">
+      <li><b>O que é:</b> uma seção vertical que liga os poços numa ordem escolhida — vizinho mais próximo, N→S, O→L, diagonais — ou numa lista montada à mão; o caminho também aparece no 3D.</li>
+      <li><b>Para que serve:</b> ver a continuidade lateral do modelo entre os poços e conferir se a coluna de cada poço concorda com o cubo em volta.</li>
+      <li><b>Leitura:</b> óleo contínuo de oeste a leste; gás no topo, no centro da seção; areia conglomerática na base a oeste e brine na base, mais funda, a leste.</li>
+      <li><b>Opções:</b> conjunto de poços, horizontes exibidos, qualquer propriedade e eixo em tempo ou profundidade.</li>
+    </ul>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 12 · comparar poço -->
+<section data-n="12"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-code-compare"></i> Resultados <i>· visualizador</i></div><h1>Comparar poço: RO_06A</h1></div>
+  <div class="ct" style="display:flex;flex-direction:column;gap:10px">
+    <figure><div class="im" style="height:346px"><img src="apresentacao/comparar_poco.png" alt="Comparação do poço RO_06A com o cubo: seção FAC7 pelo poço e trilhas de fácies e propriedades poço × cubo"></div>
+      <figcaption>Esquerda: seção do cubo FAC7 pelo poço, com a coluna de fácies do poço e Ksis / Macaé tracejados. Direita: FAC7 poço × cubo e VP, VS, ρ, φ, Sw, Vsh — perfil em preto, cubo na célula do poço em vermelho. <span class="sw" style="background:#c0309c"></span>conglomerática<span class="sw" style="background:#9c6b1e"></span>argiloso<span class="sw" style="background:#f8f860;outline:1px solid #d8d850"></span>água (brine)<span class="sw" style="background:#388838"></span>óleo<span class="sw" style="background:#f80000"></span>gás<span class="sw" style="background:#404040"></span>LNR<span class="sw" style="background:#8c8c8c"></span>UNR<span class="sw" style="background:#ece6d6;outline:1px solid #d8d0bb"></span>fora de Ksis–Macaé</figcaption></figure>
+    <ul class="b small" style="columns:2;column-gap:32px;font-size:14.5px;line-height:1.38;margin-top:2px">
+      <li><b>O que faz:</b> ao escolher um poço, o visualizador leva os planos até ele, mostra só esse poço no 3D e abre o painel de comparação.</li>
+      <li><b>Acerto FAC7</b> perfil × cubo no RO_06A: <b>0,95</b> em 1745 amostras do intervalo Ksis–Macaé.</li>
+      <li><b>Leitura:</b> o pacote de óleo em ~3700–3790 ms aparece no poço e no cubo, com a mesma espessura; para leste ele aprofunda e passa a brine. Sw, φ e Vsh do cubo seguem os perfis.</li>
+      <li class="note" style="font-size:13.5px">Comparação com o poço no treino (in-sample); a validação independente é o poço cego, a seguir.</li>
+    </ul>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 13 · fluido -->
+<section data-n="13"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-chart-column"></i> Resultados</div><h1>Distribuição de fluido e proporções de fácies</h1></div>
+  <div class="ct" style="display:flex;flex-direction:column;gap:12px">
+    <figure><div class="im" style="height:300px"><img src="apresentacao/mapas_espessura7.png" alt="Mapas de espessura de arenito com óleo, com gás e com água"></div>
+      <figcaption>Espessura de arenito com óleo, com gás e com água (brine) entre Ksis e Macaé, em metros.</figcaption></figure>
+    <div class="kpis" style="gap:8px"><div class="kpi" style="border-left-color:#c0309c;padding:8px 10px"><b style="color:#c0309c;font-size:24px">2,6 %</b><span>conglomerática</span></div><div class="kpi" style="border-left-color:#9c6b1e;padding:8px 10px"><b style="color:#9c6b1e;font-size:24px">0,3 %</b><span>argiloso</span></div><div class="kpi" style="border-left-color:#b8a800;padding:8px 10px"><b style="color:#b8a800;font-size:24px">7,9 %</b><span>água (brine)</span></div><div class="kpi" style="border-left-color:#388838;padding:8px 10px"><b style="color:#388838;font-size:24px">15,7 %</b><span>óleo</span></div><div class="kpi" style="border-left-color:#f80000;padding:8px 10px"><b style="color:#f80000;font-size:24px">2,7 %</b><span>gás</span></div><div class="kpi" style="border-left-color:#404040;padding:8px 10px"><b style="color:#404040;font-size:24px">30,5 %</b><span>LNR</span></div><div class="kpi" style="border-left-color:#8c8c8c;padding:8px 10px"><b style="color:#8c8c8c;font-size:24px">40,2 %</b><span>UNR</span></div></div>
+    <ul class="b small" style="columns:2;column-gap:32px;font-size:14.5px;line-height:1.38">
+      <li>Óleo em quase todo o campo, mais espesso no centro-leste; gás no alto central e no nordeste; brine no noroeste e no leste/sudeste.</li>
+      <li>O fluido vem de um modelo treinado nas areias (X, Y, TVDSS e zona), combinado com os contatos óleo/água de 6 poços (3018–3237 m TVDSS); ele só redistribui fluido, a quantidade de areia vem do ensemble.</li>
+    </ul>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 14 · poço cego -->
+<section data-n="14"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-chart-column"></i> Resultados <i>· validação</i></div><h1>Poço cego: cada poço previsto sem ele no treino</h1></div>
+  <div class="ct" style="display:flex;flex-direction:column;gap:14px">
+    <div class="kpis">
+      <div class="kpi"><b>71,7 %</b><span>acerto FAC7 em todas as células de poço</span></div>
+      <div class="kpi"><b>0,76</b><span>acerto FAC7 mediano por poço</span></div>
+      <div class="kpi"><b>77 %</b><span>recall de arenito com óleo e com gás</span></div>
+      <div class="kpi"><b>86 % · 76 %</b><span>recall de LNR e UNR</span></div>
+      <div class="kpi"><b>58,9 %</b><span>acerto balanceado pelas 7 fácies</span></div>
+    </div>
+    <div class="row" style="flex:1;min-height:0">
+      <figure style="flex:0 0 640px"><div class="im" style="height:318px"><img src="apresentacao/lowo7.png" alt="Acerto FAC7 por poço cego e recall por fácies"></div>
+        <figcaption>Acerto por poço e recall por fácies.</figcaption></figure>
+      <figure class="grow"><div class="im" style="height:318px"><img src="apresentacao/confusao7.png" alt="Matriz de confusão FAC7 em poço cego"></div>
+        <figcaption>Matriz de confusão (por linha). Conglomerática (48 %) e brine (44 %) se confundem entre si e com o óleo; o argiloso (4 %, camadas finas) vira UNR ou óleo.</figcaption></figure>
+    </div>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 15 · mapa -->
+<section data-n="15"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-chart-column"></i> Resultados <i>· validação</i></div><h1>Acerto no mapa: poço cego × poço no treino</h1></div>
+  <div class="ct"><div class="row" style="height:100%">
+    <figure style="flex:0 0 640px"><div class="im" style="height:450px"><img src="apresentacao/lowo_mapa7.png" alt="Mapa com o acerto FAC7 em poço cego por poço"></div>
+      <figcaption>Acerto FAC7 de cada poço quando ele fica fora do treino.</figcaption></figure>
+    <div class="col grow" style="gap:16px">
+      <div class="kpis">
+        <div class="kpi"><b>0,76</b><span>mediana em poço cego (19 poços com fácies petrofísica)</span></div>
+        <div class="kpi"><b>0,88</b><span>mediana com o poço no treino (29 poços)</span></div>
+      </div>
+      <ul class="b small" style="font-size:16px">
+        <li>Melhores em poço cego: RO_06A 0,94, RO_78DA 0,91, RO_42HP e RO_047 0,89.</li>
+        <li>Piores: RO_88D 0,42, RO_45D 0,48, RO_082_teste 0,49 — camadas finas, arenito argiloso e mistura de conglomerática e brine na base.</li>
+        <li>A diferença entre as medianas (0,76 × 0,88) é o ganho de ter o poço no treino; a medida honesta para áreas sem poço é a do poço cego.</li>
+      </ul>
+    </div>
+  </div></div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+<!-- 16 · síntese -->
+<section data-n="16"><div class="page">
+  <div class="rail"><div class="g1"></div><div class="w"><span><b>L3C</b>Laboratório de Conexionismo<br>e Ciências Cognitivas</span></div><div class="g2"></div><div class="num"></div></div>
+  <div class="hd"><div class="kick"><i class="fa-solid fa-chart-column"></i> Resultados</div><h1>Síntese</h1></div>
+  <div class="ct">
+    <div class="cards s14" style="grid-template-columns:repeat(3,1fr);grid-auto-rows:1fr;gap:20px;height:100%">
+      <div class="card"><h3><i class="fa-solid fa-cube"></i>Modelo entregue</h3><p>Roncador entre Ksis e Macaé, na grade do Petrel, em tempo e em profundidade: VP, VS, ρ, φ, Sw, Vsh, inversão AVO e as 7 fácies FAC7.</p></div>
+      <div class="card"><h3><i class="fa-solid fa-circle-check"></i>Validação em poço cego</h3><p><b>71,7 %</b> de acerto FAC7, mediana <b>0,76</b> por poço; óleo e gás com <b>77 %</b> de recall. Com todos os poços no treino, mediana <b>0,88</b>.</p></div>
+      <div class="card"><h3><i class="fa-solid fa-diagram-project"></i>Ensemble</h3><p>Combina sísmica, física de rochas e estratigrafia; o modelo de fluido com os contatos O/A separa água de HC, e o Markov dá continuidade vertical.</p></div>
+      <div class="card"><h3><i class="fa-solid fa-signal"></i>Sísmica fraca</h3><p>Onde não há sinal, o modelo volta às proporções da zona — como a inversão Ji-Fi — e reproduz a faixa de conglomerado do SW.</p></div>
+      <div class="card" style="border-color:#f0c9a8;background:#fffaf5"><h3><i style="background:#d9822b" class="fa-solid fa-triangle-exclamation"></i>Limites</h3><p>Arenito argiloso quase não é reconhecido (camadas finas em células de ~5 m); conglomerática e brine se confundem na base; a faixa SW é premissa geológica.</p></div>
+      <div class="card"><h3><i class="fa-solid fa-share-nodes"></i>Uso</h3><p>As fácies serão usadas no treinamento e na simulação com a FaciesGAN; os cubos vão para o Petrel (SEG-Y e horizontes) e podem ser explorados no visualizador 3D.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>Inversão de Roncador – Bloco Alto · L3C / UFSC · Petrobras</span></div>
+</div></section>
+
+</div></div>
+<script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.js"></script>
+<script>
+document.querySelectorAll('.reveal .slides > section').forEach(s => {
+  const n = s.querySelector('.num'); if (n) n.textContent = s.dataset.n;
+});
+Reveal.initialize({width:1280, height:720, margin:0.02, center:false, hash:true, transition:'fade',
+  controls:true, progress:true, slideNumber:false});
+</script>
+</body>
+</html>

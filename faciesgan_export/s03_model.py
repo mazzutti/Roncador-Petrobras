@@ -66,8 +66,12 @@ def framework(ils, xls):
     for k, name in enumerate(C.FRAMEWORK):
         if name in C.FRAMEWORK_FULL:
             continue
-        up = next(n for n in reversed(C.FRAMEWORK[:k]) if n in C.FRAMEWORK_FULL)
-        lo = next(n for n in C.FRAMEWORK[k + 1:] if n in C.FRAMEWORK_FULL)
+        up = next((n for n in reversed(C.FRAMEWORK[:k]) if n in C.FRAMEWORK_FULL), None)
+        lo = next((n for n in C.FRAMEWORK[k + 1:] if n in C.FRAMEWORK_FULL), None)
+        if up is None or lo is None:              # first / last horizon (e.g. Macae): no bracketing pair,
+            raw[name] = _fill_nearest(raw[name])  # used as interpreted, gaps from the nearest node
+            print(f"  {name}: {np.isfinite(raw[name]).mean() * 100:.0f}% after nearest fill (no bracketing horizon)")
+            continue
         h, u, l = raw[name], raw[up], raw[lo]
         th = l - u
         rel = np.where(np.isfinite(h) & (th > 1), (h - u) / np.maximum(th, 1e-3), np.nan)
