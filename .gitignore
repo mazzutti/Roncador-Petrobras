@@ -36,3 +36,18 @@ petrel_bridge/obj/
 
 # Misc
 ___All_Errors.txt
+
+# Former Git LFS content: kept only as local copies, never versioned
+*.las
+*.LAS
+*.pdf
+*.xls
+*.xlsx
+*.npz
+*.npy
+*.parquet
+*.dat
+horizontes/**
+!horizontes/LEIAME.txt
+faciesgan_data/plots/*.html
+!docs/**
